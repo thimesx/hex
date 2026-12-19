@@ -30,6 +30,7 @@ import androidx.emoji2.emojipicker.EmojiPickerView
 import ly.anoma.hex.R
 import ly.anoma.hex.speech.DictationLanguage
 import ly.anoma.hex.speech.LetterCase
+import ly.anoma.hex.speech.Spoken
 import ly.anoma.hex.typing.KeyGrid
 import ly.anoma.hex.typing.KeyPoint
 import ly.anoma.hex.typing.KeyRect
@@ -101,6 +102,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
     /** The menu's height is the keys' height for the page, the number row included, so opening it
      * never resizes the keyboard. */
     val menuHeight get() = upperHeight(current) + rowHeight + bottomExtra + reach
+    /** The bottom row's height with its inset under the keycaps, for the handwriting pad's bottom keys. */
+    val bottomRowHeight get() = rowHeight + bottomExtra
     private val letters = LinkedHashMap<Char, KeyCap>()
     private var grid: KeyGrid? = null
     private var pendingAccents: Runnable? = null
@@ -110,6 +113,10 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
     private val enterKey: KeyCap
     private val enterIcon = ImageView(context)
     private val spaceKey: KeyCap
+    /** Labs › Keyboard › Handwriting input: the 手写 key on the letters page's bottom row. */
+    private val handwriteKey: KeyCap
+    /** Keyboard › 中/英 on the Chinese layout's letters page: toggles 中文全拼 / English typing. */
+    private val chineseEnglishKey: KeyCap
     private var deleteKey: KeyCap? = null
     private val comma: KeyCap
     private val emojiKey: KeyCap
@@ -245,6 +252,18 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         }, FrameLayout.LayoutParams(-1, -1))
         emojiKey.textEntry = false
         typesOnLift(emojiKey, preview = { null }, holds = { emptyList() }, type = { emojiKey.performClick() })
+        handwriteKey = caps.cap(context.getString(R.string.keyboard_handwrite_label),
+            context.getString(R.string.keyboard_handwriting), modifier, 16f) { host.openHandwriting() }
+        handwriteKey.textEntry = false
+        typesOnLift(handwriteKey, preview = { null }, holds = { emptyList() }, type = { handwriteKey.performClick() })
+        bottom.add(handwriteKey, 10f, 0f)
+        handwriteKey.visibility = GONE
+        chineseEnglishKey = caps.cap(context.getString(R.string.keyboard_chinese_english_label),
+            context.getString(R.string.keyboard_switch_to_english), modifier, 13f) { ime.engine.toggleChineseEnglish() }
+        chineseEnglishKey.textEntry = false
+        typesOnLift(chineseEnglishKey, preview = { null }, holds = { emptyList() }, type = { chineseEnglishKey.performClick() })
+        bottom.add(chineseEnglishKey, 10f, 0f)
+        chineseEnglishKey.visibility = GONE
         spaceKey = caps.cap("", context.getString(R.string.keyboard_space), caps.key, 14f) {
             ime.engine.space(spacePoint, if (current?.symbols == false) geometry() else null); spacePoint = null
         }
@@ -382,17 +401,38 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
     private fun layBottom(page: KeyboardPage) {
         val marks = page.bottomMarks
         val mode = KeyboardMetrics.MODE; val enter = KeyboardMetrics.ENTER
+        // Space stays centred: the keys either side are the same width in cells. On the Chinese layout 中/英
+        // sits right of space, and with both 手写 and 中/英 the left four keys share their side's width.
+        val zh = page.chineseLayout
         val keys: List<Pair<KeyCap, Float>> = when {
-            !page.swiftKey -> gboardBottom()
+            !page.swiftKey -> when {
+                page.symbols -> gboardBottom()
+                zh && page.handwriting -> listOf(
+                    modeKey to 1.2f, comma to 0.8f, emojiKey to 0.85f, handwriteKey to 0.95f,
+                    spaceKey to 2.4f, chineseEnglishKey to 1.15f, period to 1.15f, enterKey to enter)
+                zh -> listOf(modeKey to mode, comma to KeyboardMetrics.COMMA, emojiKey to KeyboardMetrics.EMOJI,
+                    spaceKey to 3f, chineseEnglishKey to 1f, period to KeyboardMetrics.PERIOD, enterKey to enter)
+                page.handwriting -> listOf(modeKey to mode, comma to KeyboardMetrics.COMMA, emojiKey to KeyboardMetrics.EMOJI,
+                    spaceKey to 3f, handwriteKey to 1f, period to KeyboardMetrics.PERIOD, enterKey to enter)
+                else -> gboardBottom()
+            }
             marks.isNotEmpty() -> listOf(modeKey to mode, spaceKey to 10f - mode - enter - marks.length) +
                 markKeys.take(marks.length).map { it to 1f } + (enterKey to enter)
             page.symbols -> listOf(modeKey to mode, comma to KeyboardMetrics.COMMA, spaceKey to KeyboardMetrics.SPACE + KeyboardMetrics.EMOJI,
                 period to KeyboardMetrics.PERIOD, enterKey to enter)
+            // SwiftKey's letters page: emoji before comma.
+            zh && page.handwriting -> listOf(
+                modeKey to 1.2f, emojiKey to 0.85f, comma to 0.8f, handwriteKey to 0.95f,
+                spaceKey to 2.4f, chineseEnglishKey to 1.15f, period to 1.15f, enterKey to enter)
+            zh -> listOf(modeKey to mode, emojiKey to KeyboardMetrics.EMOJI, comma to KeyboardMetrics.COMMA,
+                spaceKey to 3f, chineseEnglishKey to 1f, period to KeyboardMetrics.PERIOD, enterKey to enter)
+            page.handwriting -> listOf(modeKey to mode, emojiKey to KeyboardMetrics.EMOJI, comma to KeyboardMetrics.COMMA,
+                spaceKey to 3f, handwriteKey to 1f, period to KeyboardMetrics.PERIOD, enterKey to enter)
             else -> listOf(modeKey to mode, emojiKey to KeyboardMetrics.EMOJI, comma to KeyboardMetrics.COMMA,
                 spaceKey to KeyboardMetrics.SPACE, period to KeyboardMetrics.PERIOD, enterKey to enter)
         }
         val shown = keys.mapTo(HashSet()) { it.first }
-        for (k in listOf(modeKey, comma, emojiKey, spaceKey, period, enterKey) + markKeys) {
+        for (k in listOf(modeKey, comma, emojiKey, handwriteKey, chineseEnglishKey, spaceKey, period, enterKey) + markKeys) {
             val visibility = if (k in shown) VISIBLE else GONE
             if (k.visibility != visibility) { if (visibility == GONE) k.isPressed = false; k.visibility = visibility }
         }
@@ -529,8 +569,9 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
                     else -> null
                 }
                 k.hint(digit?.toString() ?: symbol?.toString())
+                val holdsLanguage = if (page.englishMode) "en" else page.letterLayout
                 fun holds() = if (symbols) LetterFeedback.symbolHolds(c, currency)
-                    else LetterFeedback.holds(cased(c).single(), page.letterLayout, digit, letterHolds,
+                    else LetterFeedback.holds(cased(c).single(), holdsLanguage, digit, letterHolds,
                         topRow = index == 0, currency = currency, swiftKey = swift)
                 if (holds().isNotEmpty()) {
                     k.setOnLongClickListener { host.openAccents(holds(), it); true }
@@ -585,6 +626,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         val periodLabel = page.periodText
         period.label?.text = periodLabel
         period.contentDescription = if (periodLabel == ".") context.getString(R.string.keyboard_period) else periodLabel
+        chineseEnglishKey.contentDescription = context.getString(
+            if (page.englishMode) R.string.keyboard_switch_to_chinese else R.string.keyboard_switch_to_english)
         // An app's own label, else Gboard's symbol for the editor's action.
         val label = page.enter.label
         enterKey.label?.text = label.orEmpty(); enterKey.requestLayout()
@@ -698,7 +741,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
     private inner class PadBlock(private val cells: Float, private val top: Int, private val under: Int) : FrameLayout(context) {
         val lines = LinearLayout(context).apply { orientation = VERTICAL }
         private val column = ScrollView(context).apply {
-            background = GradientDrawable().apply { cornerRadius = KeyboardMetrics.CORNER * density; setColor(modifier) }
+            background = caps.paints.glassFace(modifier, false, KeyboardMetrics.CORNER * density)
+                ?: GradientDrawable().apply { cornerRadius = KeyboardMetrics.CORNER * density; setColor(modifier) }
             clipToOutline = true; isVerticalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER
         }
         private val items = LinearLayout(context).apply { orientation = VERTICAL }
@@ -1285,9 +1329,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
     }
     fun refreshSpace() {
         val next = ime.preferences.options(ime.nextEnglish)
+        // On the Chinese layout the bar shows the current 中/英 mode: 中文 for pinyin, English for English.
         // Translation is always from Spanish, also while Automatic listens for it among other languages.
-        val label = if (next.translate) context.getString(R.string.keyboard_space_translate, DictationLanguage.Spanish.label)
-            else next.spoken.label
+        val label = when {
+            ime.layoutLanguage == Spoken.Chinese -> if (ime.feedback.chineseEnglish) Spoken.English.label else Spoken.Chinese.label
+            next.translate -> context.getString(R.string.keyboard_space_translate, DictationLanguage.Spanish.label)
+            else -> next.spoken.label
+        }
         spaceKey.contentDescription = context.getString(R.string.keyboard_space)
         // What TalkBack's long click does, which follows Labs › Keyboard › Hold space: dictate on and off, or the list.
         spaceKey.longClickLabel = if (ime.feedback.holdSpace.hold == HoldSpace.Hold.Dictation)

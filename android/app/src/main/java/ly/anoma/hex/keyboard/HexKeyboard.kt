@@ -10,6 +10,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +21,7 @@ import android.provider.UserDictionary
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.function.Consumer
 import android.inputmethodservice.InputMethodService
 import android.util.Size
 import android.util.TypedValue
@@ -27,6 +29,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
@@ -42,6 +45,9 @@ import ly.anoma.hex.BuildConfig
 import ly.anoma.hex.MainActivity
 import ly.anoma.hex.R
 import ly.anoma.hex.diagnostics.Diagnostics
+import ly.anoma.hex.handwriting.HandwritingEngine
+import ly.anoma.hex.pinyin.PinyinDictionary
+import ly.anoma.hex.rime.RimeEngine
 import ly.anoma.hex.speech.LOW_MEMORY_NOTE
 import ly.anoma.hex.speech.MIC_MUTED_NOTE
 import ly.anoma.hex.speech.LocalSpeech
@@ -129,8 +135,9 @@ class HexKeyboard : InputMethodService() {
     /** The keys' typing model, or none when the layout is only English's stand-in for a dictation language
      * without one: English keys and accents, but no English next words or autocorrections for its text. A pinned
      * العربية reads like Русский: no model of its own, and nothing English in its place. */
-    internal val typingLanguage get() = typingLayout(feedback.layout?.takeIf { !it.labs || feedback.arabicLayout },
-        preferences.spoken)?.layoutCode
+    internal val typingLanguage: String? get() =
+        if (layoutLanguage == Spoken.Chinese && feedback.chineseEnglish) "en"
+        else typingLayout(feedback.layout?.takeIf { !it.labs || feedback.arabicLayout }, preferences.spoken)?.layoutCode
     // Android's personal dictionary is read off the main thread, and again whenever it changes.
     private val words = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
         { Thread(it, "Hex personal words") }, ThreadPoolExecutor.DiscardPolicy())
@@ -142,6 +149,10 @@ class HexKeyboard : InputMethodService() {
             words.execute { added.clear() }
         }
     }
+    /** Rime (朙月拼音·简化字) for Chinese: deployed in the background, the dictionary stands in until ready. */
+    internal val rime by lazy { RimeEngine(this) }
+    /** Offline Chinese handwriting recognizer (Labs › Keyboard › Handwriting input): loaded only when the lab is on. */
+    internal val handwriting by lazy { HandwritingEngine(this) }
     internal val engine by lazy {
         KeyboardEngine(InputConnectionTarget(this), feedback, { layoutLanguage }, { typingLanguage },
             { SpatialDecoder(TypingModel.sharedAsset(assets, it)) },
@@ -152,7 +163,9 @@ class HexKeyboard : InputMethodService() {
             adaptiveTouch = { if (feedback.adaptiveTouch) AdaptiveTouchStore.get(this) else null },
             fastTaps = { if (feedback.fastTaps) FastTaps(feedback.fastTapsGain) { feedback.fastTapsGain = it } else null },
             swipeUnavailable = ::swipeUnavailable,
-            learnWord = ::learnWord)
+            learnWord = ::learnWord,
+            pinyinDictionary = { PinyinDictionary.shared(assets) },
+            pinyinLookupAsync = { rime::lookupAsync })
     }
     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
@@ -169,6 +182,7 @@ class HexKeyboard : InputMethodService() {
         if (key == TypingPreferences.EMOJI_SUGGESTIONS) engine.emojiSuggestionsChanged()
         if (key == TypingPreferences.KEYBOARD_TOOLS) { engine.keyboardToolsChanged(); watchClipboard() }
         if (key == TypingPreferences.TOOLS_BETWEEN_WORDS) engine.keyboardToolsChanged()
+        if (key == TypingPreferences.HANDWRITING) { view?.handwritingSettingChanged(); engine.configureTyping(keepWord = true) }
         if (key == TypingPreferences.VOICE_ONLY) modeChanged()
         if (key == TypingPreferences.VOICE_BAR_FROM_MENU || key == TypingPreferences.VOICE_BAR_FIRST) {
             collapsed = opensCollapsed(); modeChanged(keepDictation = true)
@@ -266,10 +280,13 @@ class HexKeyboard : InputMethodService() {
     override fun onCreate() {
         setTheme(R.style.HexIme)
         super.onCreate()
+        applyGlass()
+        getSystemService(WindowManager::class.java).addCrossWindowBlurEnabledListener(glassListener)
         getSharedPreferences("typing", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(typingChanged)
         contentResolver.registerContentObserver(UserDictionary.Words.CONTENT_URI, true, dictionaryChanged)
         capture = MicCapture(applicationContext, LocalSpeech(applicationContext), DictationPlace.Keyboard, update = ::showStatus, meter = ::showLevel,
             insert = ::commitSpeech)
+        if (feedback.handwriting) handwriting.prepareAsync()
         // The lab off is the keyboard it always was: never touch the system's subtype list for it.
         if (feedback.voiceOnly) VoiceOnly.setEnabled(this, true)
         collapsed = opensCollapsed()
@@ -299,12 +316,42 @@ class HexKeyboard : InputMethodService() {
      * the keys follow a later switch, so the bar under them (Android's back and switcher) is set again to match. */
     private fun matchNavigationBar() {
         val w = window?.window ?: return
-        @Suppress("DEPRECATION") // Still the colour Android draws under the IME's back and switcher buttons.
-        w.navigationBarColor = getColor(R.color.keyboard)
+        refreshGlass()
         val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         w.insetsController?.setSystemBarsAppearance(if (resources.getBoolean(R.bool.light_bars)) light else 0, light)
     }
-    override fun onCreateInputView(): View = inputView()
+
+    /** 真毛玻璃：窗口背景走系统跨窗口模糊（80px，Android 官方对毛玻璃的推荐半径）；窗口内的视图不留不透明底色，
+     * 模糊效果从半透明的 [R.color.keyboard_glass] 透出。 */
+    private var glassBackground: GradientDrawable? = null
+    private val glassListener = Consumer<Boolean> { blurred -> tintGlass(blurred) }
+
+    private fun applyGlass() {
+        val w = window?.window ?: return
+        w.setBackgroundBlurRadius(GLASS_BLUR_PX)
+        refreshGlass()
+    }
+
+    private fun refreshGlass() = tintGlass(getSystemService(WindowManager::class.java).isCrossWindowBlurEnabled)
+
+    /** 模糊开启时用上亮下暗的玻璃渐变；被系统关闭时（省电模式、不支持跨窗口模糊、系统开关）回到原来的不透明颜色。 */
+    private fun tintGlass(blurred: Boolean) {
+        val w = window?.window ?: return
+        val bg = if (blurred) GradientDrawable().apply {
+            orientation = GradientDrawable.Orientation.TOP_BOTTOM
+            setColors(intArrayOf(getColor(R.color.keyboard_glass_top), getColor(R.color.keyboard_glass_bottom)))
+        } else GradientDrawable().apply { setColor(getColor(R.color.keyboard)) }
+        glassBackground = bg
+        w.setBackgroundDrawable(bg)
+        val tint = getColor(if (blurred) R.color.keyboard_glass else R.color.keyboard)
+        @Suppress("DEPRECATION")
+        w.navigationBarColor = tint
+    }
+
+    override fun onCreateInputView(): View {
+        if (glassBackground == null) applyGlass()
+        return inputView()
+    }
 
     /** Labs › Keyboard › Hardware keyboard: Android hides the whole input view (mic and strip included) while a
      * physical keyboard is attached, so Hex answers with its strip instead. Any other case is Android's to decide. */
@@ -331,8 +378,14 @@ class HexKeyboard : InputMethodService() {
         false
     }
 
+    /** Rime only runs for the Chinese pinyin keyboard: never deploy its data for another layout or 中/英's English mode. */
+    private fun prepareRimeIfChinese() {
+        if (layoutLanguage == Spoken.Chinese && !feedback.chineseEnglish) rime.prepareAsync()
+    }
+
     /** The bar for the voice subtype with the lab on, or the collapsed bar, else the full keyboard. */
     private fun inputView(): View {
+        prepareRimeIfChinese()
         bar?.removeCallbacks(pendingLeave)
         val kind = barKind()
         if (kind != null) {
@@ -422,6 +475,7 @@ class HexKeyboard : InputMethodService() {
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         matchNavigationBar()
+        prepareRimeIfChinese()
         expireClips()
         // A subtype or lab change may have arrived while no view existed: it shows the right one.
         if (voiceOnly()) collapsed = false
@@ -803,6 +857,7 @@ class HexKeyboard : InputMethodService() {
                 HardwareKeyboard.Action.Type -> if (typesHardwareKeys()) {
                     val char = event.unicodeChar.toChar()
                     val typed = when {
+                        char.isLetter() && engine.hardwarePinyin -> engine.hardwarePinyinLetter(char.toString())
                         char.isLetter() -> engine.hardwareLetter(char.toString())
                         // A quote inside a word joins it, as the keys' own quote does.
                         char == '\'' || char == '"' -> { engine.quote(char); true }
@@ -828,7 +883,7 @@ class HexKeyboard : InputMethodService() {
         HardwareKeyboard.attached(resources.configuration.keyboard)
     /** Whether Hex types a physical key into the editor itself: a field the model reads words and corrections for, and
      * never under the voice bar, which has no text to type into. */
-    private fun typesHardwareKeys() = bar == null && engine.hardwareTyping
+    private fun typesHardwareKeys() = bar == null && (engine.hardwareTyping || engine.hardwarePinyin)
     override fun onFinishInputView(finishingInput: Boolean) { leaveEditor(finishingInput); super.onFinishInputView(finishingInput) }
     override fun onFinishInput() {
         field.finished(); fieldPackage = null; fieldId = 0
@@ -844,6 +899,8 @@ class HexKeyboard : InputMethodService() {
         if (level >= TRIM_MEMORY_RUNNING_LOW) SpeechModel.releaseSoon()
     }
     override fun onDestroy() {
+        getSystemService(WindowManager::class.java).removeCrossWindowBlurEnabledListener(glassListener)
+        glassBackground = null
         dropKept()
         getSharedPreferences("typing", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(typingChanged)
         contentResolver.unregisterContentObserver(dictionaryChanged); words.shutdownNow()
@@ -851,7 +908,7 @@ class HexKeyboard : InputMethodService() {
         clipKeeper.stop()
         ClipboardHistory.changed = null; expiry.removeCallbacks(expire); awaitExpiry(false)
         bar?.removeCallbacks(pendingLeave)
-        view?.cancelGestures(); view = null; bar = null; engine.surface = null; capture.close(); super.onDestroy()
+        view?.cancelGestures(); view = null; bar = null; engine.surface = null; capture.close(); rime.stop(); handwriting.close(); super.onDestroy()
     }
 
     private companion object {
@@ -861,5 +918,7 @@ class HexKeyboard : InputMethodService() {
         const val KEPT_MS = 120_000L
         /** Labs › Keyboard › Learn new words' line gives the strip back after this long. */
         const val LEARNED_NOTICE_MS = 4_000L
+        /** 窗口背景模糊半径（px）：Android 官方对毛玻璃背景的推荐值 80 像素。 */
+        const val GLASS_BLUR_PX = 80
     }
 }

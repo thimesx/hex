@@ -1,6 +1,7 @@
 package ly.anoma.hex.keyboard
 
 import android.graphics.Rect
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
@@ -16,15 +17,19 @@ import kotlin.math.roundToInt
 internal class LetterFeedback(private val host: ViewGroup, private val paints: KeyPaints) {
     private val context = host.context
     private fun dp(n: Int) = (context.resources.displayMetrics.density * n).roundToInt()
-    private fun face(color: Int, radius: Int, border: Boolean = false) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(radius).toFloat()
-        if (border) setStroke(dp(1), paints.popupRim)
+    private fun face(color: Int, radius: Int, border: Boolean = false): Drawable {
+        if (border && paints.glassMaterial) return glassDrawable(context, GlassTone.Sheet, dp(radius).toFloat())
+        return GradientDrawable().apply {
+            setColor(color); cornerRadius = dp(radius).toFloat()
+            if (border) setStroke(dp(1), paints.popupRim)
+        }
     }
     private var panel: LinearLayout? = null
     // While a held key's list is open the keys behind it fade, as Gboard's do, so the list's edges never
     // sit against half a key.
     private val scrim = View(context).apply {
-        setBackgroundColor(context.getColor(R.color.keyboard)); alpha = 0.67f
+        setBackgroundColor(context.getColor(if (paints.glassMaterial) R.color.glass_scrim else R.color.keyboard))
+        alpha = if (paints.glassMaterial) 1f else 0.67f
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private var dimmed = false
@@ -132,6 +137,8 @@ internal class LetterFeedback(private val host: ViewGroup, private val paints: K
             // its own rather than two letters.
             if (language == "ar") return arabicHolds[lower].orEmpty()
             val raw = when (language) {
+                // 中文 types pinyin on the English keys: no accents to hold.
+                "zh" -> null
                 "es" -> when (lower) {
                     'a' -> "aáàäâãåąæāª"; 'e' -> "eéèëêęėē"; 'i' -> "iíïìîįī"; 'o' -> "oóòöôõøœōº"; 'u' -> "uúüùûū"; else -> accents[lower]
                 }

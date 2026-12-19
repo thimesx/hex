@@ -110,4 +110,14 @@
     <string name="keyboard_off">Aus</string>
     <string name="settings_auto_capitalisation">Automatische Großschreibung</string>
     <string name="settings_auto_capitalisation_detail">Schreibt den Satzanfang groß</string>
+    <!-- Labs › Keyboard › Handwriting input. -->
+    <string name="keyboard_handwriting">Handschrifteingabe</string>
+    <string name="keyboard_handwriting_pad">Handschriftfeld</string>
+    <string name="keyboard_handwriting_hint">Hier schreiben</string>
+    <string name="keyboard_handwriting_clear">Leeren</string>
+    <string name="keyboard_handwriting_undo">Rückgängig</string>
+    <string name="keyboard_handwriting_enter">Eingabe</string>
+    <string name="keyboard_handwriting_keys">Tastatur</string>
+    <string name="keyboard_switch_to_english">Zur englischen Eingabe wechseln</string>
+    <string name="keyboard_switch_to_chinese">Zur chinesischen Pinyin-Eingabe wechseln</string>
 </resources>

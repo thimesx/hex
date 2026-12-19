@@ -60,8 +60,10 @@ internal class KeyColorSet(val darkLabels: Boolean = false, keyFill: Int, keyPre
 }
 
 /** What the keys are drawn with: a theme's colours, or Automatic's own (the resources, light or dark with the phone). */
-internal class KeyPaints(context: Context, val color: KeyColor) {
+internal class KeyPaints(private val context: Context, val color: KeyColor) {
     private val set = color.keys
+    /** 苹果风玻璃材质只用于 Automatic；Labs 自选键色保持原来的实色。 */
+    val glassMaterial get() = set == null
     val key = set?.keyFill ?: context.getColor(R.color.key)
     /** Shift, delete, ?123, enter and the other special keys: one colour with the letters under a theme, as on iPhone. */
     val modifier = set?.keyFill ?: context.getColor(R.color.modifier)
@@ -77,6 +79,21 @@ internal class KeyPaints(context: Context, val color: KeyColor) {
      * colour under a white symbol. Null for Automatic, whose enter key stays a special key. */
     fun action(editorAction: Int): Int? = set?.actionFill?.takeIf { isAction(editorAction) }
     val actionPressed get() = set?.actionPressedFill ?: pressed
+
+    /** 玻璃键帽：fill 是 [key] 或 [modifier] 时才用玻璃材质，其余（透明、自定义色）返回 null 走原来的实色。 */
+    fun glassFace(fill: Int, pressed: Boolean, corner: Float): GlassDrawable? {
+        if (!glassMaterial) return null
+        val tone = when (fill) {
+            key -> if (pressed) GlassTone.KeyPressed else GlassTone.Key
+            modifier -> if (pressed) GlassTone.ModifierPressed else GlassTone.Modifier
+            else -> return null
+        }
+        return glassDrawable(context, tone, corner)
+    }
+
+    /** 候选栏、录制条、弹出气泡的玻璃底。 */
+    fun glassSheet(corner: Float): GlassDrawable? =
+        if (glassMaterial) glassDrawable(context, GlassTone.Sheet, corner) else null
 
     companion object {
         fun isAction(editorAction: Int) = editorAction == EditorInfo.IME_ACTION_SEND || editorAction == EditorInfo.IME_ACTION_GO ||

@@ -112,4 +112,14 @@
     <string name="keyboard_off">Выкл.</string>
     <string name="settings_auto_capitalisation">Заглавные автоматически</string>
     <string name="settings_auto_capitalisation_detail">Начинает предложения с заглавной буквы</string>
+    <!-- Labs › Keyboard › Handwriting input. -->
+    <string name="keyboard_handwriting">Ввод от руки</string>
+    <string name="keyboard_handwriting_pad">Поле для письма</string>
+    <string name="keyboard_handwriting_hint">Пишите здесь</string>
+    <string name="keyboard_handwriting_clear">Очистить</string>
+    <string name="keyboard_handwriting_undo">Отменить</string>
+    <string name="keyboard_handwriting_enter">Ввод</string>
+    <string name="keyboard_handwriting_keys">Клавиши</string>
+    <string name="keyboard_switch_to_english">Переключить на английский ввод</string>
+    <string name="keyboard_switch_to_chinese">Переключить на ввод пиньинь</string>
 </resources>

@@ -363,7 +363,7 @@ class InsertionTest {
         assertEquals("So the plan is:\n1. Call the bank\n2. Pay rent\nThanks!", spoken(plan, Style.Polished, period = false))
         assertEquals("Groceries:\n- Eggs.\n- Milk.", spoken("Groceries, bullet, eggs, bullet, milk.", Style.Polished))
         assertEquals("Groceries:\n- Eggs\n- Milk", spoken("Groceries, bullet, eggs, bullet, milk.", Style.Polished, period = false))
-        assertEquals("首先，买牛奶。其次，给妈妈打电话", SpokenText.style("首先，买牛奶。其次，给妈妈打电话。", Style.Polished, "zh-CN", false, true))
+        assertEquals("1. 买牛奶\n2. 给妈妈打电话", SpokenText.style("首先，买牛奶。其次，给妈妈打电话。", Style.Polished, "zh-CN", false, true))
         for ((style, written) in listOf(Style.Polished to "Test 1, 2, 3.", Style.Casual to "test 1, 2, 3",
             Style.Notes to "Test 1, 2, 3", Style.Verbatim to "Test 1, 2, 3")) assertEquals(written, spoken("Test 1, 2, 3", style))
         assertEquals("- Eggs\n- Milk", spoken("First, eggs. Second, milk.", Style.Notes, lists = false))
@@ -592,7 +592,7 @@ class InsertionTest {
         assertEquals(listOf(DictationLanguage.English, DictationLanguage.Norwegian),
             DictationLanguage.candidates(DictationLanguage.English, listOf("nb", "nn", "da", "ja"), null))
         // One language: nothing to choose among, so dictation runs as it does with the lab off.
-        assertEquals(listOf(DictationLanguage.English), DictationLanguage.candidates(DictationLanguage.English, listOf("en", "zh"), null))
+        assertEquals(listOf(DictationLanguage.English), DictationLanguage.candidates(DictationLanguage.English, listOf("en", "ja"), null))
         assertEquals(listOf(DictationLanguage.English),
             DictationLanguage.candidates(DictationLanguage.English, listOf("en"), DictationLanguage.English))
     }
@@ -662,7 +662,8 @@ class InsertionTest {
         assertEquals(PhoneLanguage(DictationLanguage.Portuguese, others = listOf(DictationLanguage.English)), phone("pt-BR", "en-US", "pt-PT"))
         // A first language Hex can't dictate is named in itself; Automatic takes the next one it can.
         assertEquals(PhoneLanguage(DictationLanguage.German, "日本語"), phone("ja-JP", "de-DE"))
-        assertEquals(PhoneLanguage(DictationLanguage.English, "中文"), phone("zh-CN"))
+        assertEquals(PhoneLanguage(DictationLanguage.Chinese), phone("zh-CN"))
+        assertEquals(PhoneLanguage(DictationLanguage.English, "日本語"), phone("ja-JP"))
         // The phone's own list, whatever Hex's App language: English only, with Hex in 中文, is English, said as such.
         assertEquals(PhoneLanguage(DictationLanguage.English), phone("en-US"))
         assertEquals(PhoneLanguage(DictationLanguage.English, "Dansk"), phone("da-DK", "en-US"))

@@ -59,7 +59,6 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
         orientation = HORIZONTAL
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         gravity = Gravity.CENTER_VERTICAL
-        setBackgroundColor(context.getColor(R.color.keyboard))
         setPadding(dp(12), dp(12), dp(12), dp(12))
         // The system's back and switcher buttons and gesture handle sit at the bottom of the IME window.
         setOnApplyWindowInsetsListener { _, insets ->
@@ -78,7 +77,7 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
         val well = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = shape(R.color.sheet, pill / 2f)
+            background = glassDrawable(context, GlassTone.Sheet, pill / 2f)
             clipToOutline = true
         }
         well.addView(statusText, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
@@ -111,8 +110,13 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
     fun setLevel(value: Float) = scope.push(value)
 
     private fun icon(res: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ink) }
-    private fun shape(fill: Int, radius: Float) = GradientDrawable().apply { setColor(context.getColor(fill)); cornerRadius = radius }
     private fun pressable(fill: Int) = android.graphics.drawable.StateListDrawable().apply {
+        val tone = when (fill) { R.color.key -> GlassTone.Key; R.color.modifier -> GlassTone.Modifier; else -> null }
+        if (tone != null) {
+            addState(intArrayOf(android.R.attr.state_pressed), glassDrawable(context, if (tone == GlassTone.Key) GlassTone.KeyPressed else GlassTone.ModifierPressed, pill / 2f))
+            addState(intArrayOf(), glassDrawable(context, tone, pill / 2f))
+            return@apply
+        }
         addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(context.getColor(R.color.pressed)) })
         addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(context.getColor(fill)) })
     }

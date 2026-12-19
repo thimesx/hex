@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Resources
 import android.os.Build
 import java.util.Locale
+import ly.anoma.hex.typing.TypingPreferences
 
 internal enum class Style { Polished, Casual, Notes, Verbatim }
 /** A keyboard layout's language: its keys, accents and typing model. Dictation languages are
@@ -17,6 +18,8 @@ internal enum class Spoken(val code: String, val label: String, val hasModel: Bo
     French("fr", "Français"), Italian("it", "Italiano"), Portuguese("pt", "Português"),
     Russian("ru", "Русский", hasModel = false), Hungarian("hu", "Magyar", hasModel = false),
     Swedish("sv", "Svenska", hasModel = false), Turkish("tr", "Türkçe", hasModel = false),
+    // 中文 (简体, 全拼): typing composes pinyin letters (ly.anoma.hex.pinyin) instead of a typing model.
+    Chinese("zh", "中文", hasModel = false),
     // Apple's Arabic keyboard's rows and holds, as iPhone Hex draws them (iOS KeyboardLanguage.swift, #2433):
     // Arabic writes without capitals, so shift types the same letters, and its digits are Eastern Arabic.
     Arabic("ar", "العربية", hasModel = false, labs = true);
@@ -48,7 +51,8 @@ internal enum class DictationLanguage(val code: String, val label: String, val l
     // keys, Hungarian its QWERTZ, Swedish its QWERTY and Turkish its Q, but none of them has a typing model yet, so
     // their letters type as tapped.
     Polish("pl", "Polski", null), Russian("ru", "Русский", Spoken.Russian), Hungarian("hu", "Magyar", Spoken.Hungarian),
-    Swedish("sv", "Svenska", Spoken.Swedish), Turkish("tr", "Türkçe", Spoken.Turkish);
+    Swedish("sv", "Svenska", Spoken.Swedish), Turkish("tr", "Türkçe", Spoken.Turkish),
+    Chinese("zh", "中文", Spoken.Chinese);
 
     companion object {
         fun matching(code: String?): DictationLanguage? = when (code) {
@@ -181,14 +185,21 @@ internal class SpeechPreferences(private val context: Context) {
     // Keyboard › Keyboard layout when chosen there (null while the layout follows dictation).
     private val typing = context.getSharedPreferences("typing", Context.MODE_PRIVATE)
     private fun phoneLanguages() = systemLocales(context).map { it.language }
+    /** The keyboard layout in effect for dictation: a pinned layout, else the automatic one, with 中/英's English
+     * mode counting as English so dictation follows what the keys are typing. */
+    private fun keyboardLayout(): Spoken? {
+        val pinned = Spoken.matching(typing.getString("layout", null))
+        val layout = pinned ?: DictationLanguage.automatic(null, phoneLanguages()).layout
+        return if (layout == Spoken.Chinese && typing.getBoolean(TypingPreferences.CHINESE_ENGLISH, false)) Spoken.English else layout
+    }
     /** The language Automatic dictates in without listening: the keyboard's layout's, else the phone's. */
     val automaticLanguage: DictationLanguage
-        get() = DictationLanguage.automatic(Spoken.matching(typing.getString("layout", null)), phoneLanguages())
+        get() = DictationLanguage.automatic(keyboardLayout(), phoneLanguages())
     val spoken: DictationLanguage
         get() = language ?: automaticLanguage
     /** What setup's Language row says: what Automatic dictates in and why, from the same languages. */
     val phoneLanguage: PhoneLanguage
-        get() = phoneLanguage(language, Spoken.matching(typing.getString("layout", null)), systemLocales(context))
+        get() = phoneLanguage(language, keyboardLayout(), systemLocales(context))
             .copy(listensAmong = candidates.takeIf { it.size > 1 } ?: emptyList())
     // Labs › Automatic listens for the language, on by default unless Faster English dictation is on.
     var listenForLanguage: Boolean

@@ -446,4 +446,6 @@
     <string name="quick_hint">Konuşun, sonra Dikteyi bitir\'e dokunun</string>
     <string name="quick_copied">Kopyalandı. Yazdığınız yere yapıştırın.</string>
     <string name="quick_close">Kapat</string>
+    <string name="handwriting_input">El yazısı girişi</string>
+    <string name="handwriting_input_detail">Çince klavye, basitleştirilmiş Çince için çevrimdışı bir el yazısı alanı açan bir 手写 tuşu ekler. Duraksadığınızda, yan yana yazdığınızda veya bir sonrakini tamamlanmış bir karakterin üzerine yazdığınızda karakterler otomatik tamamlanır. Kapalıyken tuş gizlenir ve model hiç yüklenmez.</string>
 </resources>

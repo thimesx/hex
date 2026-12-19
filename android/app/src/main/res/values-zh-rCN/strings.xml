@@ -435,4 +435,6 @@
     <string name="quick_hint">请说话，然后点按“完成听写”</string>
     <string name="quick_copied">已复制。请粘贴到你刚才输入的位置。</string>
     <string name="quick_close">关闭</string>
+    <string name="handwriting_input">手写输入</string>
+    <string name="handwriting_input_detail">键盘字母页底行增加“手写”键，打开离线简体中文手写区域。写完停顿、并排连写，或在候选出现后直接在原处写下一个字（叠写）时，系统会自动分词并上屏。关闭后不显示该键，也不加载识别模型。</string>
 </resources>

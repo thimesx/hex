@@ -11,9 +11,34 @@ import java.util.Locale
  * the model already wrote beside a name is replaced, never doubled. French spacing comes later. */
 internal object SpokenPunctuation {
     fun format(text: String, language: String?): String {
+        if (languageCode(language) == "zh") return chinese(text)
         val table = table(language) ?: return text
         if (text.isEmpty()) return text
         return Writer(tokenize(text), table).write()
+    }
+
+    private fun languageCode(language: String?) =
+        language?.let { Locale.forLanguageTag(it.replace('_', '-')).language }?.takeIf(String::isNotEmpty) ?: "en"
+
+    /** Chinese spoken punctuation names, longest first so "左双引号" wins over "引号". */
+    private val chineseMarks = listOf(
+        "左双引号" to "“", "右双引号" to "”", "左引号" to "“", "右引号" to "”",
+        "左圆括号" to "（", "右圆括号" to "）", "左括号" to "（", "右括号" to "）",
+        "省略号" to "……", "破折号" to "——",
+        "感叹号" to "！", "叹号" to "！", "问号" to "？", "句号" to "。",
+        "逗号" to "，", "逗点" to "，", "句点" to "。", "顿号" to "、",
+        "分号" to "；", "冒号" to "：",
+    ).sortedByDescending { it.first.length }
+
+    private fun chinese(text: String): String {
+        if (text.isEmpty()) return text
+        var out = text
+        for ((name, mark) in chineseMarks) out = out.replace(name, mark)
+        return out
+            .replace(Regex("([，。！？；：、])\\1+"), "$1")
+            .replace(Regex("\\s*([，。！？；：、])\\s*"), "$1")
+            .replace(Regex("\\s*(……|——)\\s*"), "$1")
+            .replace(Regex("^[，、；：]+"), "")
     }
 
     private val diacritics = Regex("\\p{Mn}+")
@@ -364,7 +389,7 @@ internal object SpokenPunctuation {
     }
 
     private fun table(language: String?): Table? {
-        val code = language?.let { Locale.forLanguageTag(it.replace('_', '-')).language }?.takeIf(String::isNotEmpty) ?: "en"
+        val code = languageCode(language)
         return when (code) {
             "en" -> english
             "es" -> spanish

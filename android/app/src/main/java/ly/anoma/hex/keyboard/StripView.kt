@@ -70,6 +70,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     private val dividers = List(2) { View(context) }
     private var offered = arrayOfNulls<String>(3)
     private val menuKey = TextView(context)
+    // Chinese pinyin candidates, horizontally scrolling in the slots' place while a word is composed.
+    private val pinyinRow = HorizontalScrollView(context)
+    private val pinyinChips = LinearLayout(context)
+    private var pinyinOffered: List<String> = emptyList()
     // The tools in the hint's place while the strip has nothing else to show (Labs › Keyboard ›
     // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection.
     private val toolsRow = LinearLayout(context)
@@ -164,7 +168,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         noticeRow.visibility = GONE
         idleRow.addView(noticeRow, LinearLayout.LayoutParams(0, -1, 1f))
         for (i in 0..2) {
-            if (i > 0) slotRow.addView(dividers[i - 1].apply { setBackgroundColor(color(R.color.rule)) },
+            if (i > 0) slotRow.addView(dividers[i - 1].apply {
+                    setBackgroundColor(color(if (host.paints.glassMaterial) R.color.glass_divider else R.color.rule))
+                },
                 LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(20)).apply { gravity = Gravity.CENTER_VERTICAL })
             words[i].apply {
                 useInter(450); gravity = Gravity.CENTER; setTextColor(ink); setTextSize(TypedValue.COMPLEX_UNIT_DIP, StripText.SIZE)
@@ -199,7 +205,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             undoChip.apply {
                 text = context.getString(R.string.keyboard_undo_dictation); useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
                 gravity = Gravity.CENTER; includeFontPadding = false; isFocusable = true
-                background = shape(key, dp(15).toFloat()); setPadding(dp(12), 0, dp(14), 0)
+                background = keyPill(dp(15).toFloat()); setPadding(dp(12), 0, dp(14), 0)
                 compoundDrawablePadding = dp(6)
                 setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_undo)?.mutate()?.apply {
                     setTint(ink); setBounds(0, 0, dp(16), dp(16))
@@ -214,7 +220,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             useInter(500); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL; includeFontPadding = false; isFocusable = true
-            background = shape(key, dp(15).toFloat()); setPadding(dp(12), 0, dp(14), 0)
+            background = keyPill(dp(15).toFloat()); setPadding(dp(12), 0, dp(14), 0)
             compoundDrawablePadding = dp(6)
             setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_clipboard)?.mutate()?.apply {
                 setTint(ink); setBounds(0, 0, dp(16), dp(16))
@@ -233,6 +239,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         copyRow.addView(copyClose, LinearLayout.LayoutParams(dp(40), -1))
         copyRow.visibility = GONE
         idleRow.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
+        pinyinChips.orientation = LinearLayout.HORIZONTAL
+        pinyinChips.gravity = Gravity.CENTER_VERTICAL
+        pinyinRow.isHorizontalScrollBarEnabled = false
+        pinyinRow.addView(pinyinChips, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, -1))
+        pinyinRow.visibility = GONE
+        idleRow.addView(pinyinRow, LinearLayout.LayoutParams(0, -1, 1f))
         menuKey.apply {
             useInter(550); gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
             setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
@@ -242,7 +254,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         if (compact) menuKey.visibility = GONE
         addView(idleRow, LayoutParams(-1, -1))
 
-        well.background = shape(color(R.color.sheet), pill / 2f)
+        well.background = host.paints.glassSheet(pill / 2f) ?: shape(color(R.color.sheet), pill / 2f)
         well.clipToOutline = true
         well.addView(scope, LayoutParams(-1, -1).apply { marginStart = dp(10); marginEnd = dp(10) })
         // TalkBack says "Recording" as the bar appears and "Transcribing" when it changes (a live region:
@@ -330,11 +342,34 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         return true
     }
 
+    /** Candidate chips in the slots' place (pinyin or handwriting), the first what Space commits; empty clears. */
+    fun chips(candidates: List<String>, pick: (Int) -> Unit) {
+        pinyinOffered = candidates
+        pinyinChips.removeAllViews()
+        for ((index, text) in candidates.withIndex()) {
+            val chip = TextView(context).apply {
+                this.text = text; useInter(if (index == 0) 600 else 450); setTextColor(ink)
+                setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f); includeFontPadding = false
+                gravity = Gravity.CENTER; maxLines = 1
+                setPadding(dp(12), 0, dp(12), 0)
+                isFocusable = true
+                contentDescription = context.getString(R.string.keyboard_suggest, text)
+                setOnClickListener { host.flushRollover(); pick(index) }
+            }
+            pinyinChips.addView(chip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, -1))
+        }
+        pinyinRow.scrollTo(0, 0)
+        update()
+    }
+
+    /** The Chinese pinyin candidates, in order (the first is what Space commits). */
+    fun pinyin(candidates: List<String>) = chips(candidates) { index -> ime.engine.pickPinyin(index) }
     /** The slots left to right, as placed ([Suggestion.place], [SteadyStrip]): with what was typed among
      * them, typed in quotes on the left then the fix (in a chip) or the likeliest word in the middle;
      * otherwise the likeliest word in the middle and the next on the left, as Gboard and iPhone place
      * them. The emoji always keeps the last slot (Labs › Keyboard › Emoji suggestions). */
     fun suggestions(slots: List<Suggestion?>) {
+        if (pinyinOffered.isNotEmpty()) { pinyinOffered = emptyList(); pinyinChips.removeAllViews() }
         // Typing or swiping started: the suggestions (a swipe's word so far) matter more than the notice, which comes
         // back in the next field.
         if (slots.any { it?.kind == Suggestion.Kind.Typed } || ime.engine.swiping) notice = null
@@ -352,7 +387,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             val emoji = slot?.kind == Suggestion.Kind.Emoji
             if (fix) chip = i
             this.words[i].text = if (typed) context.getString(R.string.keyboard_literal, s) else s
-            this.words[i].background = if (fix) shape(key, dp(15).toFloat()) else null
+            this.words[i].background = if (fix) keyPill(dp(15).toFloat()) else null
             slotViews[i].contentDescription = when {
                 s.isEmpty() -> null
                 typed -> context.getString(R.string.keyboard_keep, s)
@@ -429,11 +464,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         // else beside them.
         val chips = idle && !choosing && !spoken && !noted && !undo &&
             (inlineChips.childCount > 0 || inlinePinned.childCount > 0)
-        val line = idle && !choosing && !chips && !undo && !noted && offered.any { it != null }
+        val pinyinLine = idle && !choosing && !spoken && !noted && !undo && !chips && pinyinOffered.isNotEmpty()
+        val line = idle && !choosing && !chips && !pinyinLine && !undo && !noted && offered.any { it != null }
         val swap = line && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
         val pinned = swap && toolsPinned
         val show = line && !pinned
-        val busy = !idle || choosing || show || chips || undo || noted || hint != holdHint
+        val busy = !idle || choosing || show || chips || pinyinLine || undo || noted || hint != holdHint
         // Suggestions taking the line (typing started) use up the copy it offered, as a tap or its ✕ does.
         if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
         val fresh = JustCopied.offer(enabled = ime.feedback.offerCopied, history = ime.feedback.clipboardHistory,
@@ -478,15 +514,16 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         toolsKey.isActivated = pinned
         toolsKey.contentDescription = context.getString(if (pinned) R.string.keyboard_tools_hide else R.string.keyboard_tools_show)
         slotRow.visibility = if (show) VISIBLE else GONE
+        pinyinRow.visibility = if (pinyinLine) VISIBLE else GONE
         toolsRow.visibility = if (tools.isNotEmpty()) VISIBLE else GONE
         toolEmoji.visibility = if (StripTool.Emoji in tools) VISIBLE else GONE
         toolPaste.visibility = if (StripTool.Paste in tools) VISIBLE else GONE
         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
-        statusText.visibility = if (idle && !show && !chips && (!undo || spoken) && !noted && tools.isEmpty() && fresh == null) VISIBLE else GONE
+        statusText.visibility = if (idle && !show && !chips && !pinyinLine && (!undo || spoken) && !noted && tools.isEmpty() && fresh == null) VISIBLE else GONE
         menuKey.text = context.getString(when {
             choosing -> R.string.keyboard_menu_done
-            show || shared || chips -> R.string.keyboard_menu_more
+            show || shared || chips || pinyinLine -> R.string.keyboard_menu_more
             else -> R.string.keyboard_menu_open
         })
         menuKey.contentDescription = context.getString(if (choosing) R.string.keyboard_menu_done else R.string.keyboard_menu)
@@ -607,8 +644,16 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         setOnClickListener { host.flushRollover(); action() }
     }
     private fun icon(res: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ink) }
+    private fun keyPill(radius: Float) = host.paints.glassFace(key, false, radius) ?: shape(key, radius)
     private fun shape(fill: Int, radius: Float) = GradientDrawable().apply { setColor(fill); cornerRadius = radius }
     private fun pressable(fill: Int) = android.graphics.drawable.StateListDrawable().apply {
+        val normal = host.paints.glassFace(fill, false, pill / 2f)
+        val down = host.paints.glassFace(fill, true, pill / 2f)
+        if (normal != null && down != null) {
+            addState(intArrayOf(android.R.attr.state_pressed), down)
+            addState(intArrayOf(), normal)
+            return@apply
+        }
         addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color(R.color.pressed)) })
         addState(intArrayOf(), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) })
     }

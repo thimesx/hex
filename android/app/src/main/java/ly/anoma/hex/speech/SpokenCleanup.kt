@@ -3,15 +3,16 @@ package ly.anoma.hex.speech
 import java.util.Locale
 
 /** Deletion-only repairs. ES/DE/NO mirror SpokenCleanupRules; English uses explicit
- * markers and safe replacement anchors in lieu of iOS's learned English tagger. */
+ * markers and safe replacement anchors in lieu of iOS's learned English tagger; 中文 drops filler
+ * sounds and repeated filler words with its own clause rules. */
 internal object SpokenCleanup {
-    /** Whether cleanup has rules for [code]: English, Spanish, German and Norwegian (Bokmål or
-     * Nynorsk, written "no" by Whisper). Another language keeps its words as heard, so a switch
+    /** Whether cleanup has rules for [code]: English, Spanish, German, Norwegian (Bokmål or
+     * Nynorsk, written "no" by Whisper) and Chinese. Another language keeps its words as heard, so a switch
      * reading On there would promise a cleanup nothing runs. */
     fun supports(code: String): Boolean =
         code.substringBefore('-').substringBefore('_').lowercase(Locale.ROOT) in supportedLanguages
 
-    private val supportedLanguages = setOf("en", "es", "de", "no", "nb", "nn")
+    private val supportedLanguages = setOf("en", "es", "de", "no", "nb", "nn", "zh")
 
     val sounds = mapOf("en" to "um+|uh+|er+|ah+", "es" to "e+h+m*|e+m+|m{2,}|hm+",
         "de" to "ä+h+m*|ö+h+m*|hm+", "no" to "e+h+m*|ø+h+m*|ö+h+m*|hm+")
@@ -65,6 +66,7 @@ internal object SpokenCleanup {
     private val fragment = Regex("[A-Za-z]{1,3}-")
 
     fun clean(text: String, lang: String): String {
+        if (lang.substringBefore('-').substringBefore('_').lowercase(Locale.ROOT) == "zh") return cleanChinese(text)
         val r = rules[lang] ?: return text
         val input = text.split(Regex("\\s+")).filter(String::isNotBlank)
         val words = input.toMutableList()
@@ -193,6 +195,26 @@ internal object SpokenCleanup {
             }
         }
         return if (words == input) text else words.joinToString(" ")
+    }
+
+    /** Chinese cleanup: joins CJK spaces, drops hesitation sounds at a clause start, collapses repeated filler
+     * words ("那个那个"), and tidies marks left behind. It stays conservative: nouns and names are kept. */
+    private fun cleanChinese(text: String): String {
+        if (text.isEmpty()) return text
+        val compact = text.split('\n').joinToString("\n") { line ->
+            line.replace(Regex("(?<=[\\u3400-\\u9fff，。！？；：、])\\s+(?=[\\u3400-\\u9fff，。！？；：、])"), "")
+        }
+        val fillers = "嗯+|嗯哼|呃+|唔+|诶+|欸+|哦+"
+        var out = compact
+            .replace(Regex("(^|[，。！？；：、,.!?;:\\n])\\s*(?:$fillers)(?=[\\s，。！？；：、,.!?;:\\n\\u4e00-\\u9fff]|$)"), "$1")
+            .replace(Regex("(^|[，。！？；：、,.!?;:\\n])\\s*额+(?=[\\s，。！？；：、,.!?;:\\n]|$)"), "$1")
+            .replace(Regex("那个(?:那个)+"), "那个")
+            .replace(Regex("就是(?:就是)+"), "就是")
+            .replace(Regex("然后(?:然后)+"), "然后")
+        out = out.replace(Regex("([，、；])\\1+"), "$1")
+            .replace(Regex("(^|\\n)[，、；：\\s]+"), "$1")
+            .replace(Regex("[ \\t]+"), " ")
+        return out.trim()
     }
 
     // Spoken symbols and counts (iOS SpokenCleanupRules.spokenSymbols/spokenCounts): English only,

@@ -19,8 +19,9 @@
     <style name="HexIme" parent="android:style/Theme.InputMethod">
         <item name="android:fontFamily">@font/inter_variable</item>
         <item name="android:windowLightNavigationBar">@bool/light_bars</item>
-        <item name="android:navigationBarColor">@color/keyboard</item>
-        <item name="android:windowBackground">@color/keyboard</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:navigationBarColor">@color/keyboard_glass</item>
+        <item name="android:windowBackground">@color/keyboard_glass</item>
     </style>
     <!-- The emoji picker's colours in Hex's flat keyboard look: ink for the chosen category, quiet icons and labels. -->
     <style name="HexEmoji" parent="HexIme">

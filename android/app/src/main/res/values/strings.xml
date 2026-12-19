@@ -475,4 +475,6 @@
     <string name="quick_hint">Speak, then tap Finish dictation</string>
     <string name="quick_copied">Copied. Paste it where you were typing.</string>
     <string name="quick_close">Close</string>
+    <string name="handwriting_input">Handwriting input</string>
+    <string name="handwriting_input_detail">The Chinese keyboard adds a 手写 key that opens an offline handwriting pad for simplified Chinese. Characters finish automatically when you pause, write beside each other, or write the next one over a settled character. Off, the key is hidden and the recognition model is never loaded.</string>
 </resources>

@@ -41,7 +41,10 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
     var longClickLabel: String? = null
     private var downAt = 0L
     private var liftAt = 0L
-    private companion object { const val ICON_SCALE = 1.15f }
+    private companion object {
+        const val ICON_SCALE = 1.15f
+        const val PRESS_SCALE = 0.96f
+    }
     init {
         contentDescription = description
         // The key click below replaces View's own, which would sound again as performClick runs on lifting.
@@ -53,11 +56,24 @@ internal class KeyCap(context: Context, fill: Int, private val paints: KeyPaints
     }
     /** The keycap's colour, and its colour pressed: enter takes a theme's action colour in an action field. */
     fun fill(fill: Int, pressed: Int = paints.pressed) {
-        fun shape(c: Int) = GradientDrawable().apply { cornerRadius = KeyboardMetrics.CORNER * resources.displayMetrics.density; setColor(c) }
+        val corner = KeyboardMetrics.CORNER * resources.displayMetrics.density
+        fun shape(c: Int) = GradientDrawable().apply { cornerRadius = corner; setColor(c) }
+        val normal = paints.glassFace(fill, false, corner)
+        val down = paints.glassFace(fill, true, corner)
         face.background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), shape(pressed))
-            addState(intArrayOf(), shape(fill))
+            addState(intArrayOf(android.R.attr.state_pressed), down ?: shape(pressed))
+            addState(intArrayOf(), normal ?: shape(fill))
         }
+    }
+
+    /** 苹果风的按压光感：玻璃键按下时轻微缩小，松开弹回。 */
+    override fun setPressed(pressed: Boolean) {
+        val changed = isPressed != pressed
+        super.setPressed(pressed)
+        if (!changed || !paints.glassMaterial) return
+        face.animate().cancel()
+        face.animate().scaleX(if (pressed) PRESS_SCALE else 1f).scaleY(if (pressed) PRESS_SCALE else 1f)
+            .setDuration(if (pressed) 70L else 140L).start()
     }
     // A tap as each key goes down, as on Gboard. The click is the system's own, so it follows Touch
     // sounds as iPhone Hex's follows Keyboard clicks; Labs › Keyboard › Key click volume sets its level ([KeyClick]).

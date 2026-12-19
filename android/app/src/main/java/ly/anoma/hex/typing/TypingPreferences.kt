@@ -78,6 +78,17 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
     var keyboardTools: Boolean
         get() = prefs.getBoolean(KEYBOARD_TOOLS, false)
         set(value) { prefs.edit().putBoolean(KEYBOARD_TOOLS, value).apply() }
+    /** Labs › Keyboard › Handwriting input: the Chinese letters page shows a 手写 key that opens the offline
+     * handwriting pad (continuous writing splits characters by pause and position). Off by default; off, the
+     * key is hidden and the recognition model and native library are never loaded. */
+    var handwriting: Boolean
+        get() = prefs.getBoolean(HANDWRITING, false)
+        set(value) { prefs.edit().putBoolean(HANDWRITING, value).apply() }
+    /** Keyboard › 中/英 on the Chinese layout: false composes Chinese pinyin (全拼), true types English on the
+     * same keys with the English typing model. Toggled by the 中/英 key; kept across fields and sessions. */
+    var chineseEnglish: Boolean
+        get() = prefs.getBoolean(CHINESE_ENGLISH, false)
+        set(value) { prefs.edit().putBoolean(CHINESE_ENGLISH, value).apply() }
     /** Labs › Keyboard › Keyboard tools between words: with Keyboard tools on, the tools take the strip's line after a
      * sentence ends, and a key at the strip's start swaps next words for them ([ly.anoma.hex.keyboard.KeyboardTools],
      * #3235). Off by default. */
@@ -345,6 +356,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
         const val EMOJI_FAVOURITES = "emojiFavourites"
         const val PINNED_EMOJI = "pinnedEmoji"
         const val KEYBOARD_TOOLS = "keyboardTools"
+        const val HANDWRITING = "handwriting"
+        const val CHINESE_ENGLISH = "chineseEnglish"
         const val TOOLS_BETWEEN_WORDS = "toolsBetweenWords"
         const val SMART_QUOTES = "smartQuotes"
         const val SWIPE_DELETE_LETTERS = "swipeDeleteLetters"

@@ -78,3 +78,28 @@ target_link_libraries(hexenglish PRIVATE -Wl,--start-group ${BINARY_DIR}/src/lib
 target_link_options(hexenglish PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 add_custom_command(TARGET hexenglish POST_BUILD VERBATIM
     COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIB=$<TARGET_FILE:hexenglish> -P ${CMAKE_CURRENT_LIST_DIR}/check-imports.cmake)
+
+# Chinese handwriting (Labs › Keyboard › Handwriting input): Handwritten's JNI runtime (Apache-2.0) over ncnn
+# 20261020 (BSD-3-Clause), compiled from source without LLVM OpenMP. The prebuilt Android libncnn statically
+# links libomp, whose affinity topology assertion aborts (SIGABRT) on the first inference on some devices.
+set(NCNN_OPENMP OFF CACHE BOOL "" FORCE)
+set(NCNN_SIMPLEOMP OFF CACHE BOOL "" FORCE)
+set(NCNN_VULKAN OFF CACHE BOOL "" FORCE)
+set(NCNN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(NCNN_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(NCNN_BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
+set(NCNN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(NCNN_INSTALL_SDK OFF CACHE BOOL "" FORCE)
+set(NCNN_PYTHON OFF CACHE BOOL "" FORCE)
+set(NCNN_SHARED_LIB OFF CACHE BOOL "" FORCE)
+if(NOT EXISTS "${HEX_NCNN_SRC_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "HEX_NCNN_SRC_DIR must point at the unpacked ncnn-20261020 source tree (got '${HEX_NCNN_SRC_DIR}')")
+endif()
+add_subdirectory("${HEX_NCNN_SRC_DIR}" "${CMAKE_BINARY_DIR}/ncnn" EXCLUDE_FROM_ALL)
+add_library(hexhandwriting SHARED handwriting/hexhandwriting.cpp handwriting/preprocess.c)
+target_compile_features(hexhandwriting PRIVATE cxx_std_17)
+target_include_directories(hexhandwriting PRIVATE handwriting)
+target_link_libraries(hexhandwriting PRIVATE ncnn android log)
+target_link_options(hexhandwriting PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+add_custom_command(TARGET hexhandwriting POST_BUILD VERBATIM
+    COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIB=$<TARGET_FILE:hexhandwriting> -P ${CMAKE_CURRENT_LIST_DIR}/check-imports.cmake)

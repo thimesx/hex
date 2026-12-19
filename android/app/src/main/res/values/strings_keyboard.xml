@@ -144,4 +144,16 @@
     <!-- Hex's settings › Keyboard. -->
     <string name="settings_auto_capitalisation">Auto-capitalisation</string>
     <string name="settings_auto_capitalisation_detail">Capitalises the start of sentences</string>
+    <!-- Labs › Keyboard › Handwriting input. -->
+    <string name="keyboard_handwrite_label" translatable="false">手写</string>
+    <string name="keyboard_handwriting">Handwriting input</string>
+    <string name="keyboard_handwriting_pad">Handwriting pad</string>
+    <string name="keyboard_handwriting_hint">Write here</string>
+    <string name="keyboard_handwriting_clear">Clear</string>
+    <string name="keyboard_handwriting_undo">Undo</string>
+    <string name="keyboard_handwriting_enter">Enter</string>
+    <string name="keyboard_handwriting_keys">Keys</string>
+    <string name="keyboard_chinese_english_label" translatable="false">中/英</string>
+    <string name="keyboard_switch_to_english">Switch to English input</string>
+    <string name="keyboard_switch_to_chinese">Switch to Chinese pinyin input</string>
 </resources>

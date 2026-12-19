@@ -55,6 +55,11 @@ internal data class KeyboardPage(
     val compactGerman: Boolean = false,
     /** Labs › Keyboard › Hungarian QWERTY layout: Hungarian's letters on QWERTY instead of QWERTZ, the same holds. */
     val hungarianQwerty: Boolean = false,
+    /** Labs › Keyboard › Handwriting input: the Chinese letters page swaps one cell of space for the 手写 key. */
+    val handwriting: Boolean = false,
+    /** Keyboard › 中/英 in its English mode: the Chinese layout's letters type English instead of pinyin, with
+     * half-width punctuation and the English typing model. */
+    val englishMode: Boolean = false,
 ) {
     /** Which letters the keys draw and hold: [KeyboardLetters.COMPACT_GERMAN] for German with Compact German layout
      * on, [KeyboardLetters.HUNGARIAN_QWERTY] for Hungarian with Hungarian QWERTY layout on, else the layout's own code. */
@@ -76,6 +81,12 @@ internal data class KeyboardPage(
      * its comma key's own mark. */
     val arabic: Boolean get() = letterLayout == "ar"
 
+    /** The layout is 中文's (zh), whether typing pinyin or, with 中/英, English on its keys. */
+    val chineseLayout: Boolean get() = letterLayout == "zh"
+
+    /** 中文全拼: full-width ，and 。 on the letters page of a plain text field; false in English mode. */
+    val chinese: Boolean get() = chineseLayout && !englishMode
+
     /** The digits the keys type: the layout's own set, Arabic's ١ to ٠ for العربية. */
     val digitSet: String get() = KeyboardLetters.digits(letterLayout)
 
@@ -87,15 +98,19 @@ internal data class KeyboardPage(
      * field and / in a URL), a comma on ?123, and =<'s <, which that page's seven-key row leaves out.
      * العربية types its own ، where English types a comma. */
     val commaText: String get() = when {
-        !symbols -> if (arabic && kind == FieldKind.Text) "،" else kind.mark
+        !symbols -> if (kind != FieldKind.Text) kind.mark else if (arabic) "،" else if (chinese) "，" else kind.mark
         swiftKey -> ","
         more -> "<"
         arabic -> "،"
         else -> ","
     }
 
-    /** What the bottom row's period key types: . on the letters and ?123, and =<'s >. */
-    val periodText: String get() = if (symbols && more && !swiftKey) ">" else "."
+    /** What the bottom row's period key types: . on the letters and ?123, and =<'s >. 中文 types 。 instead. */
+    val periodText: String get() = when {
+        symbols && more && !swiftKey -> ">"
+        !symbols && chinese && kind == FieldKind.Text -> "。"
+        else -> "."
+    }
 
     /** The ten digits above the letter rows while the number row shows; ?123 and the pads keep their own. */
     val digits: String? get() = if (numberRow && !symbols && pad == null) digitSet else null

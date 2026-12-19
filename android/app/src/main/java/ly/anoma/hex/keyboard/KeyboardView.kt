@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import androidx.core.view.children
 import androidx.core.view.doOnPreDraw
 import ly.anoma.hex.R
+import ly.anoma.hex.speech.Spoken
 import ly.anoma.hex.speech.SpeechPhase
 import ly.anoma.hex.typing.Suggestion
 
@@ -24,6 +25,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
     private val size = KeySize.of(resources, ime.feedback.heightShare)
     private val strip = StripView(context, ime, this, compact)
     private val keys = KeyPlaneView(context, ime, this, feedback, size)
+    private val handwriting = HandwritingView(context, ime, paints, keys.bottomRowHeight,
+        { candidates, pick -> strip.chips(candidates, pick) },
+        { closeHandwriting(commit = true) },
+        { ime.engine.mode(); closeHandwriting(commit = true) })
     private val menu: SpeechMenu
     private var phase = SpeechPhase.Idle
     /** Where the key held for More characters was, so TalkBack's focus can go back to it. */
@@ -46,10 +51,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
             }
             insets
         }
-        setBackgroundColor(context.getColor(R.color.keyboard))
         addView(strip, LayoutParams(LayoutParams.MATCH_PARENT, strip.stripHeight))
         addView(keys, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         if (compact) keys.visibility = GONE
+        addView(handwriting, LayoutParams(-1, keys.menuHeight))
         menu = SpeechMenu(context, ime, strip::title, ::closeMenu).apply { visibility = GONE }
         addView(menu, LayoutParams(-1, keys.menuHeight))
         status(SpeechPhase.Idle, context.getString(if (compact) R.string.keyboard_hint_hardware else R.string.keyboard_hint_hold))
@@ -61,12 +66,14 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
 
     override fun showPage(page: KeyboardPage) {
         keys.showPage(page)
+        keys.refreshSpace()
         resizeMenu()
         // What TalkBack names the keyboard as it appears, as Gboard's "English (US) (QWERTY)".
-        val title = context.getString(R.string.keyboard_pane, page.language.label)
+        val title = context.getString(R.string.keyboard_pane, if (page.englishMode) Spoken.English.label else page.language.label)
         if (accessibilityPaneTitle != title) accessibilityPaneTitle = title
     }
     override fun shown(slots: List<Suggestion?>) = strip.suggestions(slots)
+    override fun pinyin(candidates: List<String>) = strip.pinyin(candidates)
     override fun undoDictation(shown: Boolean) = strip.undo(shown)
     override fun toolsChanged() = strip.update()
     fun notice(notice: StripNotice?) = strip.notice(notice)
@@ -80,7 +87,9 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
      * replaces its toolbar too); ABC brings both back. Never in the strip without keys, which has no page for it. */
     fun openEmoji() {
         if (compact || strip.recording) return
+        closeHandwriting(commit = true)
         closeMenu(); ime.engine.clearForDictation()
+        keys.visibility = VISIBLE
         strip.visibility = GONE; keys.openEmoji(strip.stripHeight)
     }
     /** Labs › Keyboard › Emoji search is open: Back leaves it. */
@@ -88,6 +97,27 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
     fun closeEmoji() {
         if (!keys.emojiOpen) return
         keys.closeEmoji(); strip.visibility = VISIBLE; strip.update()
+    }
+    /** Labs › Keyboard › Handwriting input: the pad takes the keys' place; the strip keeps its candidates. */
+    fun openHandwriting() {
+        if (compact || strip.recording) return
+        closeEmoji()
+        if (menu.visibility == VISIBLE) closeMenu(configure = false)
+        ime.engine.handwritingOpened()
+        keys.visibility = GONE; handwriting.visibility = VISIBLE
+        strip.update()
+        handwriting.open()
+    }
+    fun closeHandwriting(commit: Boolean = false) {
+        if (handwriting.visibility != VISIBLE) return
+        handwriting.close(commit)
+        handwriting.visibility = GONE; keys.visibility = VISIBLE
+        keys.refreshSpace()
+        strip.update()
+    }
+    /** Labs › Keyboard › Handwriting input turned off while the pad is open: leave it, keeping no ink. */
+    fun handwritingSettingChanged() {
+        if (!ime.feedback.handwriting) closeHandwriting(commit = false)
     }
     /** The menu takes the keys' height for the page, the number row included: opening it never resizes. */
     private fun resizeMenu() {
@@ -99,6 +129,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
     fun openMenu() {
         if (compact || strip.recording) return
         closeEmoji()
+        closeHandwriting(commit = true)
         resizeMenu()
         keys.visibility = GONE; menu.visibility = VISIBLE
         strip.choosing = true; strip.menuOpened(); menu.home(); strip.update()
@@ -134,7 +165,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
         cue(this.phase, phase); this.phase = phase
         val idle = phase == SpeechPhase.Idle
         strip.prepare(phase, hint)
-        if (!idle) { heldAt = null; closeMenu() }
+        if (!idle) { heldAt = null; closeHandwriting(commit = true); closeMenu() }
         strip.status(phase, hint, menu.visibility == VISIBLE, note)
         // Keep the snapshotted paste language visible until this dictation has finished.
         if (idle) keys.refreshSpace()
@@ -158,5 +189,5 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
     fun flushRollover() = keys.flushRollover()
     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
     /** The editor went away: the next one starts on the letters. */
-    fun reset() { heldAt = null; closeMenu(); closeEmoji() }
+    fun reset() { heldAt = null; closeMenu(); closeEmoji(); closeHandwriting(commit = false) }
 }

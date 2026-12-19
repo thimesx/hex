@@ -110,4 +110,13 @@
     <string name="keyboard_off">关</string>
     <string name="settings_auto_capitalisation">自动大写</string>
     <string name="settings_auto_capitalisation_detail">句首字母自动大写</string>
+    <string name="keyboard_handwriting">手写输入</string>
+    <string name="keyboard_handwriting_pad">手写区域</string>
+    <string name="keyboard_handwriting_hint">在此手写</string>
+    <string name="keyboard_handwriting_clear">清空</string>
+    <string name="keyboard_handwriting_undo">撤销</string>
+    <string name="keyboard_handwriting_enter">回车</string>
+    <string name="keyboard_handwriting_keys">键盘</string>
+    <string name="keyboard_switch_to_english">切换到英文输入</string>
+    <string name="keyboard_switch_to_chinese">切换到中文拼音输入</string>
 </resources>

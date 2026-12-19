@@ -1,0 +1,6 @@
+{
+  global:
+    Java_ly_anoma_hex_rime_RimeNative_*;
+  local:
+    *;
+};

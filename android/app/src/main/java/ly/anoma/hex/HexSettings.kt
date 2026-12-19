@@ -204,6 +204,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val emojiSearch = remember(revision) { typing.emojiSearch }
     val emojiFavourites = remember(revision) { typing.emojiFavourites }
     val keyboardTools = remember(revision) { typing.keyboardTools }
+    val handwriting = remember(revision) { typing.handwriting }
     val toolsBetweenWords = remember(revision) { typing.toolsBetweenWords }
     val clipboardHistory = remember(revision) { typing.clipboardHistory }
     val offerCopied = remember(revision) { typing.offerCopied }
@@ -764,6 +765,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                         Entry(stringResource(R.string.adaptive_touch_reset), action = { resettingTouch = true })
                                     }
                                 }
+                                Rule()
+                                // Labs › Keyboard › Handwriting input: the Chinese keyboard's 手写 key and the offline
+                                // character recognizer; off, neither the key nor the model is loaded.
+                                Toggle(stringResource(R.string.handwriting_input), stringResource(R.string.handwriting_input_detail),
+                                    handwriting, noteLines = Int.MAX_VALUE) { typing.handwriting = it }
                                 Rule()
                                 // Labs › Keyboard › Clipboard history: off deletes every kept text at once, as its line says.
                                 Toggle(stringResource(R.string.clipboard_history), stringResource(R.string.clipboard_history_detail),

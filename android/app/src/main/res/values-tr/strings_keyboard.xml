@@ -111,4 +111,14 @@
     <string name="keyboard_off">Kapalı</string>
     <string name="settings_auto_capitalisation">Otomatik büyük harf</string>
     <string name="settings_auto_capitalisation_detail">Cümle başlarını büyük harfle yazar</string>
+    <!-- Labs › Keyboard › Handwriting input. -->
+    <string name="keyboard_handwriting">El yazısı girişi</string>
+    <string name="keyboard_handwriting_pad">El yazısı alanı</string>
+    <string name="keyboard_handwriting_hint">Buraya yazın</string>
+    <string name="keyboard_handwriting_clear">Temizle</string>
+    <string name="keyboard_handwriting_undo">Geri al</string>
+    <string name="keyboard_handwriting_enter">Enter</string>
+    <string name="keyboard_handwriting_keys">Tuşlar</string>
+    <string name="keyboard_switch_to_english">İngilizce girişe geç</string>
+    <string name="keyboard_switch_to_chinese">Çince pinyin girişine geç</string>
 </resources>

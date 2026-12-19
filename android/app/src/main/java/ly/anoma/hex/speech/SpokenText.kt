@@ -49,11 +49,49 @@ internal object SpokenText {
         val stripped = stripFillers(trimmed, fillers(language))
         val listed = if (lists) SpokenLists.format(stripped, language) else stripped
         val cleaned = if (punctuation) SpokenPunctuation.format(listed, language) else listed
+        // Chinese: no spaces between characters, full-width marks, a full stop at each line's end.
+        val ready = if (code(language) == "zh") chinese(cleaned) else cleaned
         return when (style) {
-            Style.Polished -> polish(cleaned, english, language)
-            Style.Casual -> casual(cleaned, english, language)
-            else -> notes(cleaned, english, language)
+            Style.Polished -> polish(ready, english, language)
+            Style.Casual -> casual(ready, english, language)
+            else -> notes(ready, english, language)
         }
+    }
+
+    /** Chinese dictation: joins characters Whisper spaced apart, drops spaces around marks and turns
+     * half-width , . ? ! ; : into their full-width forms when the line is Chinese. */
+    private fun chinese(text: String): String {
+        if (text.none(::ideographic)) return text
+        val joined = text.split('\n').joinToString("\n") { line ->
+            line.replace(Regex("(?<=[\\u3400-\\u9fff])\\s+(?=[\\u3400-\\u9fff])"), "")
+                .replace(Regex("\\s+"), " ").trim()
+        }
+        val out = StringBuilder(joined.length)
+        var i = 0
+        while (i < joined.length) {
+            val c = joined[i]
+            val wide = when (c) {
+                ',' -> '，'; '.' -> '。'; '?' -> '？'; '!' -> '！'; ';' -> '；'; ':' -> '：'
+                else -> null
+            }
+            val digitDot = (c == '.' || c == ',') && i > 0 && i + 1 < joined.length &&
+                joined[i - 1].isDigit() && joined[i + 1].isDigit()
+            // "1. 第一项" from a dictated list keeps its half-width list number.
+            val listMark = c == '.' && i > 0 && joined[i - 1].isDigit() &&
+                (i == 1 || joined[i - 2] == '\n') && joined.getOrNull(i + 1) == ' '
+            if (wide != null && !digitDot && !listMark) {
+                // Drop spaces before a mark, and the space after it before a Chinese character.
+                while (out.isNotEmpty() && out.last() == ' ') out.setLength(out.length - 1)
+                out.append(wide)
+                while (i + 1 < joined.length && joined[i + 1] == ' ' && joined.getOrNull(i + 2)?.let(::ideographic) == true) i++
+            } else {
+                if (c == ' ' && joined.getOrNull(i + 1)?.let(::ideographic) == true &&
+                    (out.lastOrNull()?.let(::ideographic) == true || out.lastOrNull()?.let { it in "，。？！；：、" } == true)) continue
+                out.append(c)
+            }
+            i++
+        }
+        return out.toString().split('\n').joinToString("\n") { it.trim() }.trim()
     }
 
     private fun code(language: String?) = language?.substringBefore('-')?.substringBefore('_')?.lowercase(Locale.ROOT) ?: "en"
@@ -90,16 +128,17 @@ internal object SpokenText {
         if (english) normalized = expandingContractions(normalized)
         normalized = capitalizeSentenceStarts(normalized, language)
         if (english) normalized = recasingI(normalized, "i", "I")
-        return normalized.split('\n').joinToString("\n", transform = ::endingSentence)
+        val chinese = code(language) == "zh"
+        return normalized.split('\n').joinToString("\n") { endingSentence(it, chinese) }
     }
 
     private const val sentenceClosers = ".!?…\"”)]:,;。！？」』）"
 
-    private fun endingSentence(line: String): String {
+    private fun endingSentence(line: String, chinese: Boolean = false): String {
         val last = line.lastOrNull() ?: return line
         if (last in sentenceClosers) return line
         if ('@' in line && line.none(Char::isWhitespace)) return line
-        return line + if (ideographic(last)) "。" else "."
+        return line + if (chinese || ideographic(last)) "。" else "."
     }
 
     private val abbreviations = setOf("mr", "mrs", "ms", "dr", "st", "jr", "sr", "prof", "vs", "etc", "inc", "ltd", "approx", "e.g", "i.e")

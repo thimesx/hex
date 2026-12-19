@@ -10,6 +10,9 @@ import java.util.concurrent.Executor
 import ly.anoma.hex.speech.DictationEdit
 import ly.anoma.hex.speech.DictationEdits
 import ly.anoma.hex.speech.DictationText
+import ly.anoma.hex.pinyin.PinyinCandidate
+import ly.anoma.hex.pinyin.PinyinDictionary
+import ly.anoma.hex.pinyin.PinyinInput
 import ly.anoma.hex.speech.Spoken
 import ly.anoma.hex.speech.SpokenText
 import ly.anoma.hex.typing.AdaptiveTouch
@@ -36,6 +39,8 @@ internal interface KeyboardSurface {
     fun suggestions(slots: List<Suggestion>) = shown(Suggestion.place(slots))
     /** The strip's slots as shown, left to right ([Suggestion.SLOTS], null for an empty one). */
     fun shown(slots: List<Suggestion?>)
+    /** The Chinese pinyin strip: candidates in order, the first what Space commits; empty clears it. */
+    fun pinyin(candidates: List<String>) {}
     /** Offer Undo dictation, or stop offering it. */
     fun undoDictation(shown: Boolean)
     /** The strip's tools changed (Labs › Keyboard › Keyboard tools): Undo follows the last autocorrection. */
@@ -98,6 +103,12 @@ internal class KeyboardEngine(
     private val fastTaps: () -> FastTaps? = { null },
     /** Labs › Keyboard › Learn new words: adds a spelling (and its model's language) to Android's personal dictionary. */
     private val learnWord: ((String, String) -> Unit)? = null,
+    /** The bundled Chinese pinyin fallback dictionary, read lazily on the first Chinese letter. */
+    private val pinyinDictionary: () -> PinyinDictionary? = { null },
+    /** An optional richer Chinese lookup (Rime), tried before [pinyinDictionary]. */
+    private val pinyinLookup: () -> ((String) -> List<PinyinCandidate>?)? = { null },
+    /** Background Chinese lookup (Rime), used instead of [pinyinLookup] when supplied. */
+    private val pinyinLookupAsync: () -> ((String, (List<PinyinCandidate>?) -> Unit) -> Unit)? = { null },
 ) {
     private companion object {
         /** The fix and the decoder's readings wait for this pause in typing: working them out costs a
@@ -160,6 +171,123 @@ internal class KeyboardEngine(
     // replaced whole at each letter ([composeToTarget]), from [composingStart] in the field.
     private var composing = false
     private var composingStart = -1
+    // Chinese (全拼): the pinyin letters stay the editor's composing text from [pinyinStart] until a candidate
+    // is picked or anything else ends the word. Null until the first Chinese letter.
+    private var pinyinInput: PinyinInput? = null
+    private var pinyinStart = -1
+    private val pinyin get() = pinyinInput ?: PinyinInput(
+        pinyinDictionary(),
+        pinyinLookupAsync(),
+        { if (pinyinActive()) showPinyin() },
+        pinyinLookup(),
+    ).also { pinyinInput = it }
+    private fun isChineseLayout() = layoutLanguage().code == "zh"
+    /** The Chinese layout in its pinyin mode; false in 中/英's English mode, where the same keys type English. */
+    private fun isPinyinMode() = isChineseLayout() && !feedback.chineseEnglish
+    private fun pinyinActive() = pinyinInput?.active == true
+
+    private fun showPinyin() {
+        surface?.pinyin(pinyinInput?.candidates?.map { it.text }.orEmpty())
+    }
+
+    /** Commits the Chinese candidates that cover [pinyinInput]'s letters (the raw letters when nothing matches). */
+    private fun flushPinyin(): String {
+        val p = pinyinInput ?: return ""
+        val out = StringBuilder()
+        while (p.active) {
+            val before = p.typed
+            out.append(p.takeDefault())
+            if (p.typed == before) { out.append(p.typed); p.clear(); break }
+        }
+        return out.toString()
+    }
+
+    /** Ends the Chinese composition in the editor, keeping the committed text. False when nothing was composed. */
+    private fun commitPinyin(): Boolean {
+        val has = pinyinActive() || pinyinStart >= 0
+        if (!has) return false
+        val text = flushPinyin()
+        val start = pinyinStart
+        pinyinStart = -1
+        val ok = if (start >= 0) {
+            val seq = selectionSeq
+            val done = target.commit(text)
+            if (done && selectionSeq == seq) { val caret = start + text.length; selStart = caret; selEnd = caret }
+            done
+        } else commitToTarget(text)
+        resetTyping(); clearSpaces(); showStrip(emptyList())
+        return ok
+    }
+
+    /** A letter typed in Chinese mode: it joins the pinyin composition as the editor's composing text. */
+    private fun chineseLetter(c: Char) {
+        if (!target.connected) return
+        keyIn(); edited(); kept.drop()
+        val p = pinyin
+        // The editor moved the cursor away from our composing region: start a fresh word there.
+        if (pinyinStart >= 0 && (selStart != pinyinStart + p.typed.length || selEnd != selStart)) {
+            p.clear(); pinyinStart = -1
+        }
+        if (!p.active) resetTyping()
+        val start = if (pinyinStart >= 0) pinyinStart
+            else if (expectedCaret >= 0) expectedCaret else minOf(selStart, selEnd)
+        if (!p.letter(c)) { type(c.toString()); return }
+        if (start < 0 || !composeToTarget(p.typed, start)) {
+            p.clear(); pinyinStart = -1; resetTyping(); showStrip(emptyList())
+            if (start < 0) commitToTarget(c.toString())
+            return
+        }
+        undo = null
+        pinyinStart = start
+        showPinyin()
+        inputDone()
+    }
+
+    /** A Chinese candidate tapped (or Space, index 0): its text goes in, the letters it did not use stay composed. */
+    fun pickPinyin(index: Int) {
+        val p = pinyinInput ?: return
+        if (!p.active || !target.connected) return
+        keyIn(); edited(); cancelChip(); clearSpaces(); word?.reset(); undo = null
+        val start = pinyinStart
+        val text = p.pick(index) ?: run { showPinyin(); return }
+        val remainder = p.typed
+        val ok = if (start >= 0) {
+            val seq = selectionSeq
+            val done = target.commit(text)
+            if (done) {
+                if (remainder.isNotEmpty()) target.compose(remainder)
+                if (selectionSeq == seq) {
+                    val caret = start + text.length + remainder.length
+                    selStart = caret; selEnd = caret
+                }
+            }
+            done
+        } else commitToTarget(text)
+        if (!ok) { p.clear(); pinyinStart = -1; resetTyping(); showStrip(emptyList()); return }
+        inputDone()
+        if (remainder.isEmpty()) {
+            pinyinStart = -1; resetTyping(); showStrip(emptyList())
+        } else {
+            pinyinStart = start + text.length
+            showPinyin()
+        }
+    }
+
+    /** The handwriting panel opened: a half-composed Chinese word commits first and the strip is left free for
+     * the handwriting candidates. */
+    fun handwritingOpened() {
+        if (pinyinActive()) commitPinyin()
+        resetTyping(); clearSpaces(); showStrip(emptyList())
+    }
+
+    /** Keyboard › 中/英: switches the Chinese layout between 中文全拼 and English typing, committing any
+     * half-composed text first; the keys redraw for the new mode (half-width marks and the English model). */
+    fun toggleChineseEnglish() {
+        if (pinyinActive()) commitPinyin()
+        feedback.chineseEnglish = !feedback.chineseEnglish
+        resetTyping(); clearSpaces(); showStrip(emptyList())
+        configureTyping()
+    }
 
     private fun recordExpectedCaret(caret: Int) {
         expectedCaret = caret
@@ -284,6 +412,7 @@ internal class KeyboardEngine(
         edited()
         // The previous field's word, composing region and all, is gone with it.
         composing = false; composingStart = -1
+        pinyinInput?.clear(); pinyinStart = -1
         editor = attribute
         val field = FieldTyping.of(attribute.inputType, attribute.imeOptions)
         secure = field.secure
@@ -421,6 +550,8 @@ internal class KeyboardEngine(
     /** Whether the field asks for a capital here (with Auto-capitalisation on), or caps lock is on: what shift would show. */
     private fun capsWanted(): Boolean {
         if (shift.locked) return true
+        // 中文全拼的字母都是拼音，句首不自动大写；中/英切到英文后按英文的自动大写来。
+        if (isPinyinMode()) return false
         if (!feedback.autoCapitalize) return false
         val mask = (editor?.inputType ?: 0) and
             (InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
@@ -443,7 +574,7 @@ internal class KeyboardEngine(
         surface?.showPage(KeyboardPage(layoutLanguage(), symbols, more, shift.uppercase, shift.locked, EnterKey.from(editor),
             FieldKind.of(editor?.inputType ?: 0), pad, feedback.numberRow,
             if (feedback.localCurrency && pad == null) LocalCurrency.local() else null, feedback.swiftKeyLayout,
-            feedback.compactGerman, feedback.hungarianQwerty))
+            feedback.compactGerman, feedback.hungarianQwerty, feedback.handwriting, feedback.chineseEnglish))
         // The strip's Emoji tool follows the page (Labs › Keyboard › Keyboard tools): the keys' emoji key is
         // on the letters only, never on a symbol page or a pad.
         val emoji = emojiAvailable
@@ -485,6 +616,7 @@ internal class KeyboardEngine(
             shift.up()
             if (!shift.locked) shift.auto(capsWanted())
         }
+        if (pinyinActive()) commitPinyin()
         symbols = !symbols; more = false; shift.forgetTap(); showPlane()
         val w = word
         if (w != null && w.token.isNotEmpty() && wordBeforeCursorMatches(w)) { showSuggestions(w); return }
@@ -493,13 +625,20 @@ internal class KeyboardEngine(
     /** Back to the letters page from wherever (the emoji panel's and the symbol pad's ABC). */
     fun letters() {
         if (pad == null && !symbols) return
+        if (pinyinActive()) commitPinyin()
         adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
         pad = null; symbols = false; more = false; shift.forgetTap(); showPlane()
     }
     /** A pad's own switches: the phone pad's symbols and back, the symbol page's 1234 key. */
-    fun pad(next: Pad) { adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList()); pad = next; symbols = true; more = false; showPlane() }
+    fun pad(next: Pad) {
+        if (pinyinActive()) commitPinyin()
+        adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList()); pad = next; symbols = true; more = false; showPlane()
+    }
     /** The symbol pad's !?#: back to the symbol page. */
-    fun symbolsPage() { adaptive?.forget(); resetTyping(); pad = null; symbols = true; more = false; showPlane() }
+    fun symbolsPage() {
+        if (pinyinActive()) commitPinyin()
+        adaptive?.forget(); resetTyping(); pad = null; symbols = true; more = false; showPlane()
+    }
     private fun resetTyping() {
         endComposing()
         cancelChip(); word?.reset(); undo = null; expectedCaret = -1; pendingCarets.clear(); prefix = ""; kept.drop()
@@ -549,6 +688,7 @@ internal class KeyboardEngine(
     private fun forgetSwipe() { swiped = null; takenBack = null }
     private fun cancelChip() { pendingChip?.let { main?.removeCallbacks(it) }; pendingChip = null }
     fun configureTyping(keepWord: Boolean = false) {
+        refreshCaps()
         val typing = typingLanguage()
         // No model of its own: English's word list still gives the keys their geometry and your personal
         // dictionary, marked as a stand-in so none of English's words reach the strip or autocorrect. A layout
@@ -695,6 +835,7 @@ internal class KeyboardEngine(
     /** The emoji search opened ([query]) or closed (null): the word in progress ends, and shift follows the search
      * (no capital to start it) or the field again. */
     fun searchEmoji(query: EmojiQuery?) {
+        if (pinyinActive()) commitPinyin()
         emojiQuery = query
         adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
         refreshCaps(force = true)
@@ -723,6 +864,14 @@ internal class KeyboardEngine(
     fun letter(text: String, x: Double, y: Double, grid: KeyGrid, explicit: Boolean = false, aimed: Boolean = true) {
         if (searched(text)) return
         if (!target.connected) return
+        if (text.length == 1 && isPinyinMode() && !symbols && pad == null && emojiQuery == null) {
+            val lower = text[0].lowercaseChar()
+            if (lower in 'a'..'z') {
+                // Shift types the letter itself, so English words still go in; otherwise letters compose pinyin.
+                if (shift.uppercase) { commitPinyin(); type(text) } else chineseLetter(lower)
+                return
+            }
+        }
         val speed = keyIn()
         edited(); kept.drop()
         val w = word
@@ -750,6 +899,22 @@ internal class KeyboardEngine(
      * keys exactly as they were: Hex reads none of them. */
     val hardwareTyping get() = correctingField && !secure && !keyEventEditor && !symbols && !literalLayout &&
         word?.standIn == false && target.connected
+
+    /** Labs › Keyboard › Hardware keyboard, Chinese pinyin mode: physical letter keys compose pinyin like the keys. */
+    val hardwarePinyin get() = wordField && !secure && !keyEventEditor && !symbols && pad == null && emojiQuery == null &&
+        isPinyinMode() && target.connected
+
+    /** A physical keyboard's letter in pinyin mode: lowercase joins the pinyin word, uppercase commits it first
+     * and types the capital itself, as on-screen Shift does. */
+    fun hardwarePinyinLetter(text: String): Boolean {
+        if (!hardwarePinyin || text.length != 1 || !text[0].isLetter()) return false
+        val c = text[0]
+        when (c) {
+            in 'a'..'z' -> chineseLetter(c)
+            else -> { commitPinyin(); type(c.toString()) }
+        }
+        return true
+    }
 
     /** Labs › Keyboard › Hardware keyboard: [text] is one letter typed on a physical keyboard, as its layout made it (a
      * capital, an accent). It joins the word in progress as the editor's composing text, so the strip offers its fixes
@@ -797,6 +962,7 @@ internal class KeyboardEngine(
     /** Backspace on a physical keyboard: while a word is composing its last letter goes; otherwise it is the keys'
      * own Delete, which reverts a correction still right before the cursor first ("teh" comes back from "the "). */
     fun hardwareBackspace(): Boolean {
+        if (hardwarePinyin) { delete(); return true }
         if (!hardwareTyping) return false
         val w = word
         if (composing && w != null && w.token.isNotEmpty() && !hasSelection()) {
@@ -820,6 +986,7 @@ internal class KeyboardEngine(
     /** A key that ends the word in progress (Enter, Tab, an arrow, a shortcut): its composing text is finished as typed —
      * never corrected — and the app takes the key as its own. */
     fun hardwareFinish() {
+        if (pinyinActive() || pinyinStart >= 0) { commitPinyin(); return }
         if (!composing) return
         resetTyping(); clearSpaces(); showStrip(emptyList())
     }
@@ -954,6 +1121,8 @@ internal class KeyboardEngine(
     fun space(point: KeyPoint? = null, grid: KeyGrid? = null) {
         if (searched(" ")) return
         if (!target.connected) return
+        // In Chinese mode Space commits the first candidate while a word is composed.
+        if (pinyinActive()) { pickPinyin(0); return }
         keyIn()
         edited()
         // The word a physical keyboard typed is composing text: a space replaces it, so it becomes plain text first.
@@ -972,7 +1141,7 @@ internal class KeyboardEngine(
                 return
             }
             sameAnchor(pickedAnchor, b) -> { clearSpaces(); spaceAnchor = b; spaceAt = now; showPredictions(b); return }
-            (word != null || (wordField && literalLayout)) && !exactField && sameAnchor(spaceAnchor, b) &&
+            (word != null || (wordField && literalLayout)) && !exactField && !isPinyinMode() && sameAnchor(spaceAnchor, b) &&
                 now - spaceAt <= SpaceRules.DOUBLE_SPACE_MS && SpaceRules.periodFits(b) -> {
                 clearSpaces()
                 if (replace(" ", ". ")) { resetTyping(); showPredictions(advanceBefore(b, 1, ". ")); inputDone(); return }
@@ -1027,6 +1196,7 @@ internal class KeyboardEngine(
     fun quote(value: Char) {
         if (searched(value.toString())) return
         if (!target.connected) return
+        if (pinyinActive()) commitPinyin()
         if (value == '"' && closeQuote(value)) return
         val b = before()
         val placed = if (smartQuotesHere()) SmartQuotes.typed(value, b.lastOrNull()) else value
@@ -1051,11 +1221,13 @@ internal class KeyboardEngine(
     fun type(value: String) {
         if (searched(value)) return
         if (!target.connected) return
+        if (value == " ") { space(); return }
+        // A mark, digit or emoji ends the Chinese word first, with its first candidate.
+        if (pinyinActive()) commitPinyin()
         keyIn()
         edited()
         // A mark or digit committed over a physical keyboard's word would replace it, as commitText does.
         endComposing()
-        if (value == " ") { space(); return }
         if (value == SmartQuotes.CLOSING_DOUBLE.toString() && closeQuote(SmartQuotes.CLOSING_DOUBLE)) return
         val b = SmartQuotes.decade(value, before()) { old, new -> smartQuotesHere() && replace(old, new) } // "anni ‘" + "8"
         val mark = value.length == 1 && TypingWord.endsWord(value[0])
@@ -1063,7 +1235,7 @@ internal class KeyboardEngine(
         // ("Hello,", or "Hello, " with Space after punctuation); in a URL field, so does any mark that joins a word
         // ("github." and "github/", never "github /").
         val typedSpace = sameAnchor(pickedAnchor, b) || sameAnchor(fixedAnchor, b)
-        if (value.length == 1 && SpaceRules.takesPickedSpace(value[0], exactField) && typedSpace && b.endsWith(" ")) {
+        if (value.length == 1 && SpaceRules.takesPickedSpace(value[0], exactField) && typedSpace && b.endsWith(" ") && !isPinyinMode()) {
             clearSpaces()
             // Labs › Keyboard › Space after punctuation: the space goes after the mark instead ("here, "), and a space
             // typed next is swallowed as one after a pick is.
@@ -1119,6 +1291,7 @@ internal class KeyboardEngine(
     fun delete() {
         emojiQuery?.let { it.delete(); return }
         if (!target.connected) return
+        if (pinyinActive()) { deletePinyin(); return }
         endComposing()
         keyIn(); kept.drop()
         // Hex's own Delete is the person removing text, so a field that then empties was cleared by them.
@@ -1160,12 +1333,36 @@ internal class KeyboardEngine(
         }
         if (w != null && w.token.isNotEmpty()) showSuggestions(w) else showStrip(emptyList())
     }
+    /** Backspace while a Chinese word is composed: its last letter goes, and the candidates with it. */
+    private fun deletePinyin() {
+        val p = pinyin
+        keyIn(); kept.drop(); edited(); clearSpaces()
+        if (hasSelection()) {
+            commitToTarget(""); p.clear(); pinyinStart = -1; target.finishComposing()
+            resetTyping(); showStrip(emptyList()); return
+        }
+        p.backspace()
+        if (p.typed.isEmpty()) {
+            // Clear the pinyin by shortening the composing text to nothing, then finishing it: some editors
+            // (WebView, Compose) apply deleteSurroundingText to the text before the composition, not its letters.
+            if (pinyinStart >= 0) composeToTarget("", pinyinStart)
+            target.finishComposing()
+            pinyinStart = -1; resetTyping(); showStrip(emptyList())
+        } else {
+            if (pinyinStart >= 0) composeToTarget(p.typed, pinyinStart)
+            showPinyin()
+        }
+    }
     /** Text went in through the editor's own paste (the strip's Paste tool): the word in progress is not
      * what is before the cursor any more. */
-    fun pasted() { edited(); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList()) }
+    fun pasted() {
+        if (pinyinActive()) commitPinyin()
+        edited(); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
+    }
 
     fun enter() {
         emojiQuery?.let { it.enter(); return }
+        if (pinyinActive()) commitPinyin()
         edited()
         endComposing()
         val b = if (keyEventEditor) "" else before()
@@ -1198,6 +1395,7 @@ internal class KeyboardEngine(
     /** A space-bar slide starts moving the cursor: the word in progress stays as typed. A field whose text
      * isn't there to read, a password or a TYPE_NULL editor, steps with arrow keys instead. */
     fun cursorSlide(): CursorSlide {
+        if (pinyinActive()) commitPinyin()
         adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
         return CursorSlide(target, minOf(selStart, selEnd), maxOf(selStart, selEnd),
             readable = !secure && !keyEventEditor)
@@ -1207,6 +1405,7 @@ internal class KeyboardEngine(
      * cursor). */
     fun deleteSlide(): DeleteSlide? {
         if (emojiQuery != null || secure || keyEventEditor || selStart < 0 || selStart != selEnd || !target.connected) return null
+        if (pinyinActive()) commitPinyin()
         adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
         return DeleteSlide(target, selStart, target.before(2000).orEmpty())
     }
@@ -1218,6 +1417,7 @@ internal class KeyboardEngine(
         if (emojiQuery != null || !feedback.deleteWords || secure || keyEventEditor || selStart < 0 || selStart != selEnd || !target.connected) return -1
         val before = target.before(2000) ?: return -1
         val length = DeleteSlide.wordLengths(before).firstOrNull() ?: return 0
+        if (pinyinActive()) commitPinyin()
         tracker.keyboardRemoved()
         edited(); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
         return if (deleteBeforeTarget(length)) length else -1
@@ -1234,12 +1434,14 @@ internal class KeyboardEngine(
      * one stand alone, so its continuation is kept. The dictation before is judged now, before this one's text
      * reaches the field. */
     fun clearForDictation() {
+        if (pinyinActive()) commitPinyin()
         tracker.settle(); scheduleDictationCheck()
         offerUndo(null); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
     }
 
     /** The editor or the keyboard went away: forget the word, never carry it to the next field. */
     fun leave() {
+        if (pinyinActive() || pinyinStart >= 0) commitPinyin()
         tracker.finish(); main?.removeCallbacks(checkDictation)
         adaptive?.forget(); adaptive?.save()
         shift.reset()

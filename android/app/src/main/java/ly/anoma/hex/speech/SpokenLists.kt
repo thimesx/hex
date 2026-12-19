@@ -15,8 +15,77 @@ import java.util.Locale
  *   ends at its first sentence and what follows is its own line. */
 internal object SpokenLists {
     fun format(text: String, language: String?): String {
+        if (chineseLanguage(language)) return chinese(text)
         val table = Table.forLanguage(language) ?: return text
         return if (text.isEmpty()) text else listing(breaking(text, table), table)
+    }
+
+    private fun chineseLanguage(language: String?) =
+        Locale.forLanguageTag((language ?: "en").replace('_', '-')).language == "zh"
+
+    private data class ChMarker(val start: Int, val end: Int, val number: Int)
+    private val chOrdinal = Regex("第([一二三四五六七八九十两]+)(?:个|条|点|项|步|部分)?[，,、：:\\s]*")
+    private val chSequence = Regex("(首先|其次|再次|然后|接着|最后(?:一点)?|最终)[，,、：:\\s]*")
+    private val chDigits = mapOf('一' to 1, '二' to 2, '两' to 2, '三' to 3, '四' to 4, '五' to 5,
+        '六' to 6, '七' to 7, '八' to 8, '九' to 9)
+
+    private fun chineseNumber(s: String): Int? {
+        if (s.isEmpty()) return null
+        if (s == "十") return 10
+        val ten = s.indexOf('十')
+        if (ten < 0) return if (s.length == 1) chDigits[s[0]] else null
+        val tens = if (ten == 0) 1 else chDigits[s[0]] ?: return null
+        val ones = if (ten == s.lastIndex) 0 else if (ten == s.lastIndex - 1) chDigits[s.last()] ?: return null else return null
+        return tens * 10 + ones
+    }
+
+    private fun chinese(text: String): String {
+        if (text.isEmpty()) return text
+        val broken = text.replace("另起一段", "\n\n").replace("新段落", "\n\n")
+            .replace("另起一行", "\n").replace("换行", "\n")
+        fun boundary(i: Int) = i == 0 || broken[i - 1] in "，。！？；：、,.!?;: \n\t"
+        val ordinals = chOrdinal.findAll(broken).mapNotNull { m ->
+            if (!boundary(m.range.first)) return@mapNotNull null
+            val number = chineseNumber(m.groupValues[1]) ?: return@mapNotNull null
+            ChMarker(m.range.first, m.range.last + 1, number)
+        }.toList()
+        val start = ordinals.indexOfFirst { it.number == 1 }
+        if (start >= 0) {
+            val run = ArrayList<ChMarker>()
+            for (m in ordinals.drop(start)) {
+                if (m.number != run.size + 1) break
+                run += m
+            }
+            if (run.size >= 2) renderChineseList(broken, run)?.let { return it }
+        }
+        val markers = chSequence.findAll(broken).filter { boundary(it.range.first) }.toList()
+        if (markers.firstOrNull()?.groupValues?.get(1) == "首先" && markers.size >= 2 &&
+            markers.any { it.groupValues[1] in setOf("其次", "再次", "最后", "最后一点", "最终", "然后", "接着") }) {
+            val run = markers.mapIndexed { i, m -> ChMarker(m.range.first, m.range.last + 1, i + 1) }
+            renderChineseList(broken, run)?.let { return it }
+        }
+        return broken
+    }
+
+    private fun renderChineseList(text: String, markers: List<ChMarker>): String? {
+        val items = markers.mapIndexed { i, m ->
+            val end = markers.getOrNull(i + 1)?.start ?: text.length
+            text.substring(m.end, end).trim().trimStart('，', ',', '、', '：', ':', ' ')
+                .trimEnd('，', ',', '、', '；', ';', '：', ':', ' ', '\n')
+        }
+        if (items.any { it.isEmpty() }) return null
+        val out = StringBuilder()
+        val lead = text.substring(0, markers.first().start).trim().trimEnd('，', ',', '、', '；', ';', '：', ':')
+        if (lead.isNotEmpty()) {
+            out.append(lead)
+            out.append(if (lead.last() in "。！？.!?") '\n' else '：')
+            if (lead.last() !in "。！？.!?") out.append('\n')
+        }
+        for ((i, item) in items.withIndex()) {
+            out.append(markers[i].number).append(". ").append(item)
+            if (i != items.lastIndex) out.append('\n')
+        }
+        return out.toString().trim()
     }
 
     private class Token(val text: String, val isWord: Boolean, val folded: String)

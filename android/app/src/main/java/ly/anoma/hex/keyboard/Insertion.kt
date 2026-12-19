@@ -1,15 +1,22 @@
 package ly.anoma.hex.keyboard
 
-/** Add only the separators missing at the cursor (or on either side of a selection). */
+/** Add only the separators missing at the cursor (or on either side of a selection). No space goes
+ * beside a Chinese character or a full-width mark: Chinese dictation joins the text around it. */
 internal fun insertion(transcript: String, before: Char?, after: Char?): String {
     val words = transcript.trim()
     if (words.isEmpty()) return ""
-    val opening = "([{“‘"
-    val closing = ".,!?:;)]}”’"
-    val left = before != null && !before.isWhitespace() && before !in opening && words.first() !in closing
-    val right = after != null && !after.isWhitespace() && after !in closing && words.last() !in opening
+    val opening = "([{“‘（《「『【"
+    val closing = ".,!?:;)]}”’…—，。！？；：、）》」』】"
+    val left = before != null && !isWide(before) && !isWide(words.first()) && !before.isWhitespace() &&
+        before !in opening && words.first() !in closing
+    val right = after != null && !isWide(after) && !isWide(words.last()) && !after.isWhitespace() &&
+        after !in closing && words.last() !in opening
     return (if (left) " " else "") + words + (if (right) " " else "")
 }
+
+/** A CJK character or full-width punctuation, which Chinese writes without spaces around it. */
+internal fun isWide(c: Char): Boolean = c.code in 0x2E80..0x9FFF || c.code in 0xF900..0xFAFF ||
+    c.code in 0xFE30..0xFE4F || c.code in 0xFF00..0xFFEF || c.code in 0x20000..0x2FA1F
 
 /** A dictation going in at the cursor: [insertion]'s spacing around [before], and, when it starts a line
  * below a signed dictation ([standalone]), the line break that puts it there. Its spacing treats that
